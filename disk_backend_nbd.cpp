@@ -211,7 +211,6 @@ bool disk_backend_nbd::connect(const bool retry)
 			if (::connect(fd, p->ai_addr, p->ai_addrlen) == -1) {
 				close(fd);
 				fd = -1;
-				freeaddrinfo(res);
 				DOLOG(log_ss::LS_DISK, "disk_backend_nbd: cannot connect");
 				continue;
 			}
