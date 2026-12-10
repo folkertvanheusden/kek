@@ -86,6 +86,9 @@ private:
 	uint16_t console_switches { 0 };
 	uint16_t console_leds     { 0 };
 
+	// 11/70 Unibus map: 32 registers of 2 words (low 16 bits, high 6 bits)
+	uint16_t unibus_map[64] { };
+
 	uint16_t read_IO (const uint16_t a, const word_mode_t word_mode, const int run_mode, const d_i_space_t space, const int page, const int page_index);
 	bool     write_IO(const uint16_t a, const word_mode_t word_mode,                                              const int page, uint16_t value);
 
@@ -151,6 +154,8 @@ public:
 	uint16_t read_word(const uint16_t a, const d_i_space_t s);
 	uint16_t read_word(const uint16_t a) override { return read_word(a, i_space); }
 	std::optional<uint16_t> peek_word(const int run_mode, const uint16_t a);
+	// translate an 18-bit Unibus DMA address to a physical address
+	uint32_t unibus_map_address(const uint32_t a) const;
 	uint8_t  read_unibus_byte(const uint32_t a) const;
 	uint16_t read_unibus_word(const uint32_t a) const;
 	uint16_t read_physical(const uint32_t a);

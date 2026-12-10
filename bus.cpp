@@ -387,9 +387,11 @@ uint16_t bus::read_IO(const uint16_t a, const word_mode_t word_mode, const int, 
 	}
 
 	if (a >= 0170200 && a <= 0170377) { // unibus map
-		DOLOG(log_ss::LS_BUS_IO, "READ-I/O unibus map (%06o): %o", a, 0);
-		// TODO
-		return 0;
+		uint16_t temp = unibus_map[(a - 0170200) / 2];
+		if (word_mode == wm_byte)
+			temp = a & 1 ? temp >> 8 : temp & 255;
+		DOLOG(log_ss::LS_BUS_IO, "READ-I/O unibus map (%06o): %o", a, temp);
+		return temp;
 	}
 
 	if (a >= 0172100 && a <= 0172137) {  // MM11-LP parity
@@ -820,7 +822,13 @@ bool bus::write_IO(const uint16_t a, const word_mode_t word_mode, const int page
 
 	if (a >= 0170200 && a <= 0170377) { // unibus map
 		DOLOG(log_ss::LS_BUS_IO, "writing %06o to unibus map (%06o)", value, a);
-		// TODO
+		const int nr   = (a - 0170200) / 2;
+		uint16_t  temp = value;
+		if (word_mode == wm_byte) {
+			temp = unibus_map[nr];
+			update_word(&temp, a & 1, value);
+		}
+		unibus_map[nr] = temp & (nr & 1 ? 077 : 0177776);
 		return false;
 	}
 
@@ -966,6 +974,17 @@ uint16_t bus::read_unibus_word(const uint32_t a) const
 		v = m->read_word(a);
 	DOLOG(log_ss::LS_BUS, "read_unibus_word[%08o]=%06o (0x%04x)", a, v, v);
 	return v;
+}
+
+uint32_t bus::unibus_map_address(const uint32_t a) const
+{
+	if ((mmu_->getMMR3() & 040) == 0)  // map disabled
+		return a;
+
+	const int      nr   = (a >> 13) & 31;
+	const uint32_t base = unibus_map[nr * 2] | (uint32_t(unibus_map[nr * 2 + 1]) << 16);
+
+	return (base + (a & 017777)) & 017777777;
 }
 
 uint8_t bus::read_unibus_byte(const uint32_t a) const
