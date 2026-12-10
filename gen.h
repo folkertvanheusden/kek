@@ -68,6 +68,15 @@ typedef enum { wm_word = 0, wm_byte = 1 } word_mode_t;
 #define load_relaxed_p(x) ((x)->load(std::memory_order_relaxed))
 #endif
 
+// code run for (almost) every instruction: from internal RAM on the ESP32, as
+// the instruction cache in front of the flash is small
+#if defined(ESP32)
+#include <esp_attr.h>
+#define HOTCODE IRAM_ATTR
+#else
+#define HOTCODE
+#endif
+
 #ifndef FLASHMEM
 #define FLASHMEM
 #endif

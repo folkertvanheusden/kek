@@ -2071,7 +2071,11 @@ bool emulation_do(console *const cnsl, bus *const b, cpu *const c, debugger_stat
 {
 	*cnsl->get_running_flag() = true;
 
-	if (state->turbo) {
+	// without anything to look out for, there is no need for the slow loop
+	const bool plain = !trace_enabled() && !state->single_step && !state->go_verbose && !state->pc_monitor_enabled &&
+		!state->trap_trace_trigger.has_value() && c->list_breakpoints().empty();
+
+	if (state->turbo || plain) {
 		while(load_relaxed_p(stop_event) == EVENT_NONE)
 			c->step();
 	}

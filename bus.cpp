@@ -558,7 +558,7 @@ uint16_t bus::read_IO(const uint16_t a, const word_mode_t word_mode, const int, 
 	return 0;
 }
 
-void bus::verify_pointer_bounds(const uint32_t m_offset, const int page_index)
+HOTCODE void bus::verify_pointer_bounds(const uint32_t m_offset, const int page_index)
 {
 	if (m_offset >= m->get_memory_size()) [[unlikely]] {
 		DOLOG(log_ss::LS_BUS, "TRAP(04) (throw 6) on address %08o", m_offset);
@@ -587,7 +587,7 @@ void bus::verify_pointer_bounds(const uint32_t m_offset, const int page_index)
 	}
 }
 
-uint16_t bus::read(const uint16_t addr_in, const word_mode_t word_mode, const int run_mode, const d_i_space_t space_in)
+HOTCODE uint16_t bus::read(const uint16_t addr_in, const word_mode_t word_mode, const int run_mode, const d_i_space_t space_in)
 {
 	auto     space    = mmu_->get_use_data_space(run_mode) ? space_in : i_space;
 	const auto [ m_offset, page_index ] = mmu_->calculate_physical_address(run_mode, addr_in, false, space);
@@ -878,7 +878,7 @@ bool bus::write_IO(const uint16_t a, const word_mode_t word_mode, const int page
 	throw 9;
 }
 
-bool bus::write(const uint16_t addr_in, const word_mode_t word_mode, const uint16_t value, const int run_mode, const d_i_space_t space_in)
+HOTCODE bool bus::write(const uint16_t addr_in, const word_mode_t word_mode, const uint16_t value, const int run_mode, const d_i_space_t space_in)
 {
 	const uint8_t apf        = addr_in >> 13; // active page field
 	auto          space      = mmu_->get_use_data_space(run_mode) ? space_in : i_space;
@@ -960,7 +960,7 @@ uint16_t bus::read_physical_byte(const uint32_t a)
 	return value;
 }
 
-uint16_t bus::read_word(const uint16_t a, const d_i_space_t s)
+HOTCODE uint16_t bus::read_word(const uint16_t a, const d_i_space_t s)
 {
 	return read(a, wm_word, c->getPSW_runmode(), s);
 }
@@ -979,7 +979,7 @@ std::optional<uint16_t> bus::peek_word(const int run_mode, const uint16_t a)
 	return m->read_word(meta.physical_instruction);
 }
 
-void bus::write_word(const uint16_t a, const uint16_t value, const d_i_space_t s)
+HOTCODE void bus::write_word(const uint16_t a, const uint16_t value, const d_i_space_t s)
 {
 	write(a, wm_word, value, c->getPSW_runmode(), s);
 }

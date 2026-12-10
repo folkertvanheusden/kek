@@ -86,7 +86,7 @@ void cpu::reset()
 	kw11l_counter         = 0;
 }
 
-uint16_t cpu::get_register(const int nr) const
+HOTCODE uint16_t cpu::get_register(const int nr) const
 {
 	assert(nr >= 0 && nr < 8);
 	if (nr < 6) {
@@ -114,7 +114,7 @@ uint16_t *cpu::get_register_pointer(const int nr)
 	return &pc;
 }
 
-void cpu::set_register(const int nr, const uint16_t value)
+HOTCODE void cpu::set_register(const int nr, const uint16_t value)
 {
 	assert(nr >= 0 && nr < 8);
 	if (nr < 6) {
@@ -153,7 +153,7 @@ bool cpu::put_result(const gam_rc_t & g, const uint16_t value)
 	return b->write(g.addr, g.word_mode, value, getPSW_runmode(), g.space) == false;
 }
 
-uint16_t cpu::add_register(const int nr, const uint16_t value)
+HOTCODE uint16_t cpu::add_register(const int nr, const uint16_t value)
 {
 	if (nr < 6)
 		return regs0_5[get_register_set()][nr] += value;
@@ -203,53 +203,53 @@ void cpu::lowlevel_register_sp_set(const uint8_t set, const uint16_t value)
 	sp[set] = value;
 }
 
-bool cpu::getBitPSW(const int bit) const
+HOTCODE bool cpu::getBitPSW(const int bit) const
 {
 	return (psw >> bit) & 1;
 }
 
-bool cpu::getPSW_c() const
+HOTCODE bool cpu::getPSW_c() const
 {
 	return getBitPSW(0);
 }
 
-bool cpu::getPSW_v() const
+HOTCODE bool cpu::getPSW_v() const
 {
 	return getBitPSW(1);
 }
 
-bool cpu::getPSW_z() const
+HOTCODE bool cpu::getPSW_z() const
 {
 	return getBitPSW(2);
 }
 
-bool cpu::getPSW_n() const
+HOTCODE bool cpu::getPSW_n() const
 {
 	return getBitPSW(3);
 }
 
-void cpu::setBitPSW(const int bit, const bool v)
+HOTCODE void cpu::setBitPSW(const int bit, const bool v)
 {
 	psw &= ~(1 << bit);
 	psw |= v << bit;
 }
 
-void cpu::setPSW_c(const bool v)
+HOTCODE void cpu::setPSW_c(const bool v)
 {
 	setBitPSW(0, v);
 }
 
-void cpu::setPSW_v(const bool v)
+HOTCODE void cpu::setPSW_v(const bool v)
 {
 	setBitPSW(1, v);
 }
 
-void cpu::setPSW_z(const bool v)
+HOTCODE void cpu::setPSW_z(const bool v)
 {
 	setBitPSW(2, v);
 }
 
-void cpu::setPSW_n(const bool v)
+HOTCODE void cpu::setPSW_n(const bool v)
 {
 	setBitPSW(3, v);
 }
@@ -277,7 +277,7 @@ void cpu::setPSW(const uint16_t v, const bool limited)
 	}
 }
 
-void cpu::setPSW_flags_nzv(const uint16_t value, const word_mode_t word_mode)
+HOTCODE void cpu::setPSW_flags_nzv(const uint16_t value, const word_mode_t word_mode)
 {
 	setPSW_n(SIGN(value, word_mode));
 	setPSW_z(IS_0(value, word_mode));
@@ -387,7 +387,7 @@ void cpu::unqueue_interrupt(const uint8_t level, const uint16_t vector)
 #endif
 }
 
-void cpu::add_to_MMR1(const int reg, const int delta)
+HOTCODE void cpu::add_to_MMR1(const int reg, const int delta)
 {
 	assert(reg >= 0 && reg < 8);
 	assert(delta >= -2 && delta <= 2);
@@ -399,7 +399,7 @@ void cpu::add_to_MMR1(const int reg, const int delta)
 }
 
 // GAM = general addressing modes
-gam_rc_t cpu::getGAM(const uint8_t mode, const uint8_t reg, const word_mode_t word_mode, const bool read_value)
+HOTCODE gam_rc_t cpu::getGAM(const uint8_t mode, const uint8_t reg, const word_mode_t word_mode, const bool read_value)
 {
 	d_i_space_t isR7_space = reg == 7 ? i_space : d_space;
 	gam_rc_t    g { word_mode, isR7_space, !!mode, 0, { } };
@@ -472,7 +472,7 @@ gam_rc_t cpu::getGAM(const uint8_t mode, const uint8_t reg, const word_mode_t wo
 	return g;
 }
 
-bool cpu::putGAM(const gam_rc_t & g, const uint16_t value)
+HOTCODE bool cpu::putGAM(const gam_rc_t & g, const uint16_t value)
 {
 	assert(value < 256 || g.word_mode == wm_word);
 
@@ -486,12 +486,12 @@ bool cpu::putGAM(const gam_rc_t & g, const uint16_t value)
 	return true;
 }
 
-gam_rc_t cpu::getGAMAddress(const uint8_t mode, const int reg, const word_mode_t word_mode)
+HOTCODE gam_rc_t cpu::getGAMAddress(const uint8_t mode, const int reg, const word_mode_t word_mode)
 {
 	return getGAM(mode, reg, word_mode, false);
 }
 
-bool cpu::double_operand_instructions(const uint16_t instr)
+HOTCODE bool cpu::double_operand_instructions(const uint16_t instr)
 {
 	const uint8_t     operation = (instr >> 12) & 7;
 	const word_mode_t word_mode = instr & 0x8000 ? wm_byte : wm_word;
@@ -693,7 +693,7 @@ uint32_t cpu::shifter(uint32_t value, int shift, bool is32b)
 	return value;
 }
 
-bool cpu::additional_double_operand_instructions(const uint16_t instr)
+HOTCODE bool cpu::additional_double_operand_instructions(const uint16_t instr)
 {
 	const uint8_t reg = (instr >> 6) & 7;
 
@@ -813,7 +813,7 @@ bool cpu::additional_double_operand_instructions(const uint16_t instr)
 	return false;
 }
 
-bool cpu::single_operand_instructions(const uint16_t instr)
+HOTCODE bool cpu::single_operand_instructions(const uint16_t instr)
 {
 	const uint16_t opcode    = (instr >> 6) & 0b111111111;
 	const uint8_t  dst       = instr & 63;
@@ -1347,7 +1347,7 @@ bool cpu::single_operand_instructions(const uint16_t instr)
 	return true;
 }
 
-std::optional<bool> cpu::conditional_branch_instructions_evaluate(const uint16_t instr) const
+HOTCODE std::optional<bool> cpu::conditional_branch_instructions_evaluate(const uint16_t instr) const
 {
 	switch(instr >> 8) {
 		case 0b00000001: // BR
@@ -1399,7 +1399,7 @@ std::optional<bool> cpu::conditional_branch_instructions_evaluate(const uint16_t
 	return { };
 }
 
-bool cpu::conditional_branch_instructions(const uint16_t instr)
+HOTCODE bool cpu::conditional_branch_instructions(const uint16_t instr)
 {
 	const int8_t  offset = instr;
 	auto          take   = conditional_branch_instructions_evaluate(instr);
@@ -1412,7 +1412,7 @@ bool cpu::conditional_branch_instructions(const uint16_t instr)
 	return true;
 }
 
-bool cpu::condition_code_operations(const uint16_t instr)
+HOTCODE bool cpu::condition_code_operations(const uint16_t instr)
 {
 	switch(instr) {
 		case 0b0000000010100000: // NOP
@@ -1491,7 +1491,7 @@ uint16_t cpu::pop_stack()
 	return temp;
 }
 
-bool cpu::misc_operations(const uint16_t instr)
+HOTCODE bool cpu::misc_operations(const uint16_t instr)
 {
 	switch(instr) {
 		case 0b0000000000000000: // HALT
@@ -2702,7 +2702,7 @@ std::unordered_map<std::string, std::vector<std::string> > cpu::disassemble(cons
 	return out;
 }
 
-bool cpu::step()
+HOTCODE bool cpu::step()
 {
 	instructions_executed++;
 
@@ -2711,7 +2711,8 @@ bool cpu::step()
 		any_queued_interrupts = false;
 		execute_any_pending_interrupt();
 #else
-	if (any_queued_interrupts.exchange(false, std::memory_order_relaxed)) {
+	// look before taking: the exchange is expensive on the ESP32
+	if (any_queued_interrupts.load(std::memory_order_relaxed) && any_queued_interrupts.exchange(false, std::memory_order_relaxed)) {
 #endif
 		if (delayed_trap.has_value()) {
 			DOLOG(log_ss::LS_TRACE, "delayed trap %06o", delayed_trap.value());

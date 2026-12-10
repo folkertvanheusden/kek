@@ -132,7 +132,7 @@ void mmu::setMMR3(const uint16_t value)
 	update_io_base();
 }
 
-bool mmu::get_use_data_space(const int run_mode) const
+HOTCODE bool mmu::get_use_data_space(const int run_mode) const
 {
 	return MMR3 & di_ena_mask[run_mode];
 }
@@ -143,7 +143,7 @@ void mmu::clearMMR1()
 	MMR1nr = false;
 }
 
-void mmu::add_to_MMR1(const int8_t delta, const uint8_t reg)
+HOTCODE void mmu::add_to_MMR1(const int8_t delta, const uint8_t reg)
 {
 	assert(reg >= 0 && reg <= 7);
 	assert(delta >= -2 && delta <= 2);
@@ -283,7 +283,7 @@ void mmu::trap_if_odd(const int apf)
 	CPUERR |= 0100;
 }
 
-memory_addresses_t mmu::calculate_physical_address(const int run_mode, const uint16_t a) const
+HOTCODE memory_addresses_t mmu::calculate_physical_address(const int run_mode, const uint16_t a) const
 {
 	const uint8_t apf = a >> 13; // active page field
 
@@ -314,11 +314,12 @@ memory_addresses_t mmu::calculate_physical_address(const int run_mode, const uin
 	return { a, apf, physical_instruction, physical_instruction_is_psw, physical_data, physical_data_is_psw };
 }
 
-std::pair<trap_action_t, int> mmu::get_trap_action(const ppi_t page_index, const bool is_write)
+HOTCODE std::pair<trap_action_t, int> mmu::get_trap_action(const ppi_t page_index, const bool is_write)
 {
 	const int access_control = get_access_control(page_index);
 
-	constexpr const trap_action_t map[8][2] {
+	// static: else the table is copied to the stack for every memory access
+	static constexpr const trap_action_t map[8][2] {
 			{ T_ABORT_4,  T_ABORT_4  },
 			{ T_TRAP_250, T_ABORT_4  },
 			{ T_PROCEED,  T_ABORT_4  },
@@ -345,7 +346,7 @@ void mmu::mmudebug(const uint16_t a)
 #endif
 }
 
-void mmu::verify_page_access(const ppi_t page_index, const bool is_write)
+HOTCODE void mmu::verify_page_access(const ppi_t page_index, const bool is_write)
 {
 	const auto [ trap_action, access_control ] = get_trap_action(page_index, is_write);
 	if (trap_action == T_PROCEED) [[likely]]
@@ -383,7 +384,7 @@ void mmu::verify_page_access(const ppi_t page_index, const bool is_write)
 	throw 5;
 }
 
-void mmu::verify_page_length(const uint16_t virt_addr, const ppi_t page_index)
+HOTCODE void mmu::verify_page_length(const uint16_t virt_addr, const ppi_t page_index)
 {
 	uint16_t pdr_len    = get_pdr_len(page_index);
 	uint16_t pdr_cmp   = (virt_addr >> 6) & 127;
@@ -424,7 +425,7 @@ void mmu::verify_page_length(const uint16_t virt_addr, const ppi_t page_index)
 	}
 }
 
-std::pair<uint32_t, int> mmu::calculate_physical_address(const int run_mode, const uint16_t a, const bool is_write, const d_i_space_t space)
+HOTCODE std::pair<uint32_t, int> mmu::calculate_physical_address(const int run_mode, const uint16_t a, const bool is_write, const d_i_space_t space)
 {
 	if (is_enabled() || (is_write && (getMMR0() & (1 << 8 /* maintenance check */)))) {
 		uint16_t p_offset   = a & 8191;  // page offset
@@ -537,7 +538,7 @@ mmu *mmu::deserialize(const JsonVariantConst j, memory *const mem, cpu *const c)
 }
 #endif
 
-void mmu::MMRStartInstruction(const uint16_t pc)
+HOTCODE void mmu::MMRStartInstruction(const uint16_t pc)
 {
 	if (!isMMR1Locked()) {
 		setMMR2(pc);
