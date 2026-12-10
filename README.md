@@ -118,8 +118,9 @@ Start the PDP-11 with:
 
 Ctrl+E stops the emulation and returns to the prompt. Shut down the PDP-11 OS (or at least `sync`) before resetting the board.
 
-The disk setup is saved when the menu is left with `9`. At the next power-up the board starts WiFi, opens the disks and loads
-the bootloader by itself, so only `go` is needed. Use `loaddisk` to try again (e.g. when the NBD server was not running) and
+The disk setup is saved when the menu is left with `9`. At the next power-up the board starts WiFi, opens the disks, loads
+the bootloader and, after a countdown that any key stops, boots by itself. `autoboot 10` changes the countdown,
+`autoboot off` leaves it at the prompt. Use `loaddisk` to try again (e.g. when the NBD server was not running) and
 `forgetdisk` to turn this off.
 
 ### Ethernet (XU)
@@ -127,14 +128,27 @@ the bootloader by itself, so only `go` is needed. Use `loaddisk` to try again (e
 The PDP-11 gets a DEUNA/DELUA, with its frames tunneled over VXLAN to a Linux box. On that box, with `br0` being a bridge
 that contains the wired network interface:
 
-    sudo ip link add vxlan0 type vxlan id 0 remote <ip of the ESP32> dstport 4789
+    sudo ip link add vxlan0 type vxlan id 1 remote <ip of the ESP32> dstport 4789
     sudo ip link set vxlan0 master br0 up
 
 At the emulator prompt, before `go`:
 
-    deuna vxlan,<ip of the Linux box>,4789
+    deuna vxlan,<ip of the Linux box>,4789,1
+
+The last number is the VXLAN id, it must be the same on both sides.
 
 This is saved as well and restored at power-up. `loadeth` does that by hand, `deuna off` removes the card and forgets it.
+
+### Ethernet with DECnet over Multinet
+
+No extra Linux box is needed for IP in this mode:
+
+    deuna multinet,<ip of a DECnet router with a Multinet server>,<port>
+
+IP and ARP go straight onto the WiFi of the board; the PDP-11 shares the MAC address of the board but has its own IP
+address (DHCP works). DECnet goes over a Multinet (TCP) connection to the router, e.g. a cppdecnet with
+`circuit mul Multinet :7200:server`. The PDP-11 must be a DECnet endnode. The board itself and the PDP-11 cannot reach
+each other.
 
 
 Raspberry PI PICO2W
@@ -161,7 +175,7 @@ Changes in this fork, on top of upstream commit 11aa556.
 
 2026-12-10
 
-* ESP32: new target `esp32s3_devkit_n16r8` for a plain ESP32-S3 DevKitC N16R8 (16 MB flash, 8 MB PSRAM, NeoPixel on GPIO 48).
+* ESP32: new target `esp32s3_devkit_n16r8` for a plain ESP32-S3 DevKitC N16R8 (16 MB flash, 8 MB PSRAM, RGB LED on GPIO 48).
   Build and upload with `cd ESP32 && pio run -e esp32s3_devkit_n16r8 -t upload`.
   SD card: CS 10, MOSI 11, SCK 12, MISO 13. Serial port on the DZ-11: TX 17, RX 18.
 * 11/70 Unibus map implemented for RL02 and RK05.
@@ -175,10 +189,17 @@ Changes in this fork, on top of upstream commit 11aa556.
 * The `deuna`/`deqna` setting is saved and restored the same way, see `loadeth` and `deuna off`.
 * NBD: no more crash (double free) when the server cannot be reached.
 * VXLAN: full size Ethernet frames are no longer cut off.
+* New `multinet` network mode: IP straight over the WiFi of the board, DECnet over a Multinet link to a router.
+* ESP32: boots the saved setup after a countdown, see `autoboot`.
+* ESP32-S3 DevKitC: the on-board RGB LED shows disk activity, dim for reads and bright for writes. The colour tells the
+  drive: RL0 green, RL1 blue, RL2 yellow, RL3 magenta, RK0 cyan, RK1 orange, RK2 purple, RK3 white, RP0 red.
 
 Tested: pdp11_os (RL02 and RP06) and RSX-11M-PLUS V4.6 (RP06) boot in the Linux build. pdp11_os from RL02 over NBD has also booted on the ESP32-S3.
 The DEUNA works with ping from pdp11_os, both in the Linux build and on the ESP32-S3; RSX brings its DECnet line up in the
 Linux build. RSX has not been tried on the ESP32.
+
+The `multinet` mode has been tested on the ESP32-S3 with pdp11_os against cppdecnet: DHCP, ping (full size frames too),
+telnet, DECnet loop and an X program over DECnet.
 
 Known limitation: on the ESP32 over VXLAN, received frames larger than 1464 bytes are lost. They arrive as IP fragments
 and the prebuilt Arduino network stack does not reassemble those (CONFIG_LWIP_IP4_REASSEMBLY is off).
