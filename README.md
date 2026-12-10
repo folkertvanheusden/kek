@@ -191,6 +191,7 @@ Changes in this fork, on top of upstream commit 11aa556.
 * VXLAN: full size Ethernet frames are no longer cut off.
 * New `multinet` network mode: IP straight over the WiFi of the board, DECnet over a Multinet link to a router.
 * ESP32: boots the saved setup after a countdown, see `autoboot`.
+* ESP32: WiFi power saving is off. Ping to the board went from about 130 ms to 4 ms; boot and disk speed did not change.
 * ESP32-S3 DevKitC: the on-board RGB LED shows disk activity, dim for reads and bright for writes. The colour tells the
   drive: RL0 green, RL1 blue, RL2 yellow, RL3 magenta, RK0 cyan, RK1 orange, RK2 purple, RK3 white, RP0 red.
 

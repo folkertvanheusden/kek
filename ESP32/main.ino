@@ -192,6 +192,10 @@ FLASHMEM bool wait_network(console *const c)
 FLASHMEM void finish_start_network(console *const c)
 {
   if (wait_network(c)) {
+#if defined(ESP32)
+    // power saving delays every packet: slow network disks and networking
+    WiFi.setSleep(false);
+#endif
     c->put_string_lf("");
 #if defined(TEENSY4_1)
     auto ip = qn::Ethernet.localIP();
