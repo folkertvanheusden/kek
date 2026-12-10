@@ -342,13 +342,25 @@ void dz11::write_word(const uint16_t addr, const uint16_t v)
 		if (clr) {  // CLR
 			reset(true);
 			registers[0] &= ~16;
-			trigger_interrupt(false);
+			// a master clear does not interrupt
 		}
 
 		// certain bits are read only
 		v_set = (registers[0] & ~0x5078) | (v & 0x5078) | (clr ? 16 : 0);
 
-		tx_scanner({ });
+		// scanning with the transmit interrupt newly enabled: an enabled
+		// line is ready, with or without something connected to it
+		constexpr const uint16_t tie_mse = 0x4000 | 32;
+		if ((v_set & tie_mse) == tie_mse && (registers[0] & tie_mse) != tie_mse) {
+			for(int i=0; i<dz11_n_lines; i++) {
+				if (registers[2] & (1 << i)) {
+					scanner_line_nr = i;
+					v_set = (v_set & ~0x0700) | 0x8000 /* TRDY */ | (i << 8);
+					trigger_interrupt(true);
+					break;
+				}
+			}
+		}
 	}
 	else if (addr == DZ11_LPR) {
 		int line_nr = v & 7;
