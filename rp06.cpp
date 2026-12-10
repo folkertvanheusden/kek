@@ -19,13 +19,14 @@
 constexpr const unsigned SECTOR_SIZE = 512;
 constexpr const uint16_t default_DS  = uint16_t(rp06::ds_bits::DPR) /* drive present */ | uint16_t(rp06::ds_bits::MOL) /* medium on-line */ | uint16_t(rp06::ds_bits::VV) /* volume valid */ | uint16_t(rp06::ds_bits::DRY) /* drive ready */;
 
-constexpr const char *regnames[] { "Control", "Status", "Error register 1", "Maintenance", "Attention summary", "Desired sector/track address", "Error register 1", "Look ahead", "Drive type", "Serial no", "Offset", "Desired cylinder address", "Current cylinder address", "Error register 2", "Error register 3", "ECC position", "ECC pattern" };
+constexpr const char *regnames[] { "Control", "Status", "Error register 1", "Maintenance", "Attention summary", "Desired sector/track address", "Error register 1", "Look ahead", "Drive type", "Serial no", "Offset", "Desired cylinder address", "Current cylinder address", "Error register 2", "Error register 3", "ECC position", "ECC pattern", "?", "?", "?", "Bus address extension", "Control/status 3" };
 
 rp06::rp06(bus *const b, abool *const disk_read_activity, abool *const disk_write_activity, const bool is_rp07) :
 	b(b),
 	disk_read_activity (disk_read_activity ),
 	disk_write_activity(disk_write_activity)
 {
+	this->is_rp07 = is_rp07;
 	if (is_rp07) {
 		NSECT = 50;
 		NTRAC = 32;
@@ -92,10 +93,19 @@ uint16_t rp06::read_word(const uint16_t addr)
 	const int reg   = reg_num(addr);
 	uint16_t  value = registers[reg];
 
+	// only unit 0 is emulated, and only when a disk is attached to it
+	const bool drive_present = (registers[reg_num(RP06_CS2)] & 7) == 0 && fhs.empty() == false;
+
 	if (addr == RP06_CS1)
 		value |= uint16_t(rp06::cs1_bits::RDY /* ready */);
+	else if (drive_present == false && (addr == RP06_DS || addr == RP06_DT))
+		value = 0;
+	else if (drive_present == false && addr == RP06_CS2)
+		value |= 010000;  // NED: non-existent drive
 	else if (addr == RP06_DS)
 		value |= default_DS;
+	else if (addr == RP06_DT)  // moving head disk, RP07 or RP06
+		value = is_rp07 ? 020042 : 020022;
 
 	DOLOG(log_ss::LS_DISK, "RP06: read \"%s\"/%o: %06o", regnames[reg], addr, value);
 
@@ -160,26 +170,67 @@ uint32_t rp06::getphysaddr() const
 	return registers[reg_num(RP06_UBA)] | (cur_A16 << 16) | (cur_A17 << 17) | (cur_A1621 << 16);
 }
 
+void rp06::set_bus_address(const uint32_t a)
+{
+	registers[reg_num(RP06_UBA)] = a;
+	registers[reg_num(RP06_BAE)] = (a >> 16) & 077;
+	registers[reg_num(RP06_CS1)] = (registers[reg_num(RP06_CS1)] & ~(3 << 8)) | (((a >> 16) & 3) << 8);
+}
+
+void rp06::set_disk_address(const uint32_t sector_nr)
+{
+	const uint32_t track_nr = sector_nr / NSECT;
+
+	registers[reg_num(RP06_DC)] = track_nr / NTRAC;
+	registers[reg_num(RP06_DA)] = ((track_nr % NTRAC) << 8) | (sector_nr % NSECT);
+}
+
 void rp06::write_word(const uint16_t addr, uint16_t v)
 {
 	const int reg = reg_num(addr);
 
 	DOLOG(log_ss::LS_DISK, "RP06: write \"%s\"/%06o: %06o", regnames[reg], addr, v);
 
+	// read-only. Universal boot blocks write to it to tell an RH apart from
+	// an RK611, where this address is the (writable) desired cylinder register.
+	if (addr == RP06_RMLA || addr == RP06_DT)
+		return;
+
+	// writing a 1 clears the attention bit of that drive
+	if (addr == RP06_AS) {
+		registers[reg] &= ~v;
+		return;
+	}
+
         registers[reg] = v;
 
-	if (addr == RP06_CS1) {
-	        if (registers[reg_num(RP06_CS1)] & uint16_t(rp06::cs1_bits::RDY))  // ready
-			registers[reg_num(RP06_AS)] = 1;  // this is very bogus but maybe works for now
+	// A16/A17 in CS1 and bit 0/1 of BAE are the same bits
+	if (addr == RP06_CS1)
+		registers[reg_num(RP06_BAE)] = (registers[reg_num(RP06_BAE)] & ~3) | ((v >> 8) & 3);
+	else if (addr == RP06_BAE)
+		registers[reg_num(RP06_CS1)] = (registers[reg_num(RP06_CS1)] & ~(3 << 8)) | ((v & 3) << 8);
 
+	if (addr == RP06_CS1) {
 		if (v & 1) {
 			bool     generate_interrupt = false;
 			uint16_t function_code      = v & 62;
 
-			registers[reg_num(RP06_CS1)] &= ~(function_code | uint16_t(rp06::cs1_bits::GO) | uint16_t(rp06::cs1_bits::TRE));
+			registers[reg_num(RP06_CS1)] &= ~(uint16_t(rp06::cs1_bits::GO) | uint16_t(rp06::cs1_bits::TRE));  // function code remains
 
-			if (function_code == 006 || function_code == 012 || function_code == 016 ||
-					function_code == 020 || function_code == 022) {
+			if (function_code == 004 || function_code == 006 || function_code == 014 ||
+					function_code == 016) {  // SEEK, RECALIBRATE, OFFSET, RETURN TO CENTERLINE
+				registers[reg_num(RP06_CS1)] |= uint16_t(rp06::cs1_bits::RDY);
+				registers[reg_num(RP06_CC)]   = registers[reg_num(RP06_DC)];
+				registers[reg_num(RP06_AS)]  |= 1;  // positioning done: attention
+
+				generate_interrupt = true;
+			}
+			else if (function_code == 000 || function_code == 010) {  // NO-OP, DRIVE CLEAR
+				registers[reg_num(RP06_CS1)] |= uint16_t(rp06::cs1_bits::RDY);
+				if (function_code == 010)
+					registers[reg_num(RP06_AS)] &= ~1;
+			}
+			else if (function_code == 012 || function_code == 020 || function_code == 022) {
 				DOLOG(log_ss::LS_DISK, "RP06: ignoring command %03o", function_code);
 
 				registers[reg_num(RP06_CS1)] |= uint16_t(rp06::cs1_bits::RDY);  // drive ready
@@ -189,6 +240,7 @@ void rp06::write_word(const uint16_t addr, uint16_t v)
 			else if (function_code == 030) {  // SEARCH
 				registers[reg_num(RP06_CS1)] |= uint16_t(rp06::cs1_bits::RDY);  // drive ready
 				registers[reg_num(RP06_CC)]   = registers[reg_num(RP06_DC)];
+				registers[reg_num(RP06_AS)]  |= 1;
 
 				generate_interrupt = true;
 			}
@@ -237,6 +289,11 @@ void rp06::write_word(const uint16_t addr, uint16_t v)
 				}
 
 				registers[reg_num(RP06_WC)]   = 0;
+
+				// the memory- and disk address are left pointing after the
+				// transfer: software continues from there
+				set_bus_address(addr);
+				set_disk_address((offs + nb + SECTOR_SIZE - 1) / SECTOR_SIZE);
 				registers[reg_num(RP06_CS1)] |= uint16_t(rp06::cs1_bits::RDY);  // drive ready
 
 				generate_interrupt = true;

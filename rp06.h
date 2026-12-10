@@ -26,12 +26,14 @@
 #define RP06_ERRREG1    0176714  // error register 1
 #define RP06_AS	 	0176716  // unified attention status
 #define RP06_RMLA	0176720  // lookahead (sector under head!!)
+#define RP06_DT	 	0176726  // drive type (read-only)
 #define RP06_OFR	0176732  // heads offset
 #define RP06_DC	 	0176734  // desired cylinder
 #define RP06_CC	 	0176736  // "current cylinder" and/or holding register
 #define RP06_BAE	0176750  // address extension (pdp11/70 extra phys bits)
+#define RP06_CS3	0176752  // control/status register 3 (RH70)
 #define RP06_BASE  RP06_CS1
-#define RP06_END  (RP06_BAE + 2)
+#define RP06_END  (RP06_CS3 + 2)
 
 
 class bus;
@@ -51,6 +53,8 @@ private:
 	int      reg_num(uint16_t addr) const;
 	uint32_t getphysaddr() const;
 	uint32_t compute_offset() const;
+	void     set_bus_address (const uint32_t a);
+	void     set_disk_address(const uint32_t sector_nr);
 
 public:
 	rp06(bus *const b, abool *const disk_read_activity, abool *const disk_write_activity, const bool is_rp07);
