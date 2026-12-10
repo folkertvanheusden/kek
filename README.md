@@ -116,6 +116,8 @@ Start the PDP-11 with:
 
     go
 
+Ctrl+E stops the emulation and returns to the prompt. Shut down the PDP-11 OS (or at least `sync`) before resetting the board.
+
 The disk setup is saved when the menu is left with `9`. At the next power-up the board starts WiFi, opens the disks and loads
 the bootloader by itself, so only `go` is needed. Use `loaddisk` to try again (e.g. when the NBD server was not running) and
 `forgetdisk` to turn this off.
@@ -131,8 +133,6 @@ that contains the wired network interface:
 At the emulator prompt, before `go` (this is not saved):
 
     deuna vxlan,<ip of the Linux box>,4789
-
-Ctrl+E stops the emulation and returns to the prompt. Shut down the PDP-11 OS (or at least `sync`) before resetting the board.
 
 
 Raspberry PI PICO2W
