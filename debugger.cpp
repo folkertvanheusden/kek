@@ -35,6 +35,7 @@
 #endif
 #include "ddp.h"
 #include "deqna.h"
+#include "deuna.h"
 #include "disk_backend.h"
 #if IS_POSIX || defined(_WIN32)
 #include "disk_backend_file.h"
@@ -87,6 +88,7 @@ extern SdFs SDinstance;
 #endif
 
 #define DZ11_CFG_FILE "dz11.json"
+#define DISK_CFG_FILE "disks.cfg"
 
 FLASHMEM std::optional<disk_backend *> select_nbd_server(console *const cnsl)
 {
@@ -400,24 +402,141 @@ FLASHMEM void add_new_rp06(bus *const b, console *const cnsl)
 	}
 }
 
+// format: "type;disk;disk...", a disk being "NBD:host:port", a filename or "-"
+FLASHMEM void save_disk_configuration(console *const cnsl, const std::string & type, disk_device *const dd)
+{
+	std::string out  = type;
+	bool        any  = false;
+
+	for(auto & slot: *dd->access_disk_backends()) {
+		out += ";" + (slot ? slot->get_identifier() : std::string("-"));
+		any |= slot != nullptr;
+	}
+
+	if (put_configuration_string(DISK_CFG_FILE, any ? out : "") == false)
+		cnsl->put_string_lf("Cannot save disk configuration");
+	else if (any)
+		cnsl->put_string_lf("Disk configuration saved");
+}
+
+FLASHMEM bool restore_disk_configuration(bus *const b, console *const cnsl)
+{
+	std::string cfg = get_configuration_string(DISK_CFG_FILE, "");
+	while(cfg.empty() == false && (cfg.back() == '\n' || cfg.back() == '\r'))
+		cfg.pop_back();
+	if (cfg.empty())
+		return false;
+
+	auto parts = split(cfg, ";");
+	if (parts.size() < 2)
+		return false;
+
+	disk_device *dd = nullptr;
+	bootloader_t bl = BL_NONE;
+
+	if (parts[0] == "rk05") {
+		add_new_rk05(b, cnsl);
+		dd = b->getRK05();
+		bl = BL_RK05;
+	}
+	else if (parts[0] == "rl02") {
+		add_new_rl02(b, cnsl);
+		dd = b->getRL02();
+		bl = BL_RL02;
+	}
+	else if (parts[0] == "rp06") {
+		add_new_rp06(b, cnsl);
+		dd = b->getRP06();
+		bl = BL_RP06;
+	}
+	else {
+		cnsl->put_string_lf("Disk configuration not understood");
+		return false;
+	}
+
+	auto slots = dd->access_disk_backends();
+	for(auto & slot: *slots)
+		delete slot;
+	slots->clear();
+
+	bool ok = true;
+	for(size_t i=1; i<parts.size(); i++) {
+		disk_backend *disk = nullptr;
+		std::string   name = parts[i];
+
+		if (name.substr(0, 4) == "NBD:") {
+			auto colon = name.rfind(':');
+#if defined(ESP32) || defined(BUILD_FOR_PICO2W) || defined(TEENSY4_1)
+			if (network_configured == false) {
+				start_network(cnsl);
+				network_configured = true;
+			}
+#endif
+			if (colon > 4)
+				disk = new disk_backend_nbd(name.substr(4, colon - 4), std::stoi(name.substr(colon + 1)));
+		}
+		else if (name != "-") {
+			if (name.substr(0, 5) == "file:")
+				name = name.substr(5);
+			start_disk(cnsl);
+#if IS_POSIX || defined(_WIN32)
+			disk = new disk_backend_file(name);
+#else
+			disk = new disk_backend_esp32(name);
+#endif
+		}
+
+		if (disk && disk->begin(false) == false) {
+			delete disk;
+			disk = nullptr;
+		}
+
+		if (disk)
+			cnsl->put_string_lf(format("%s: %s", parts[0].c_str(), parts[i].c_str()));
+		else if (parts[i] != "-") {
+			cnsl->put_string_lf(format("%s: cannot open %s", parts[0].c_str(), parts[i].c_str()));
+			ok = false;
+		}
+
+		slots->push_back(disk);
+	}
+
+	if (ok) {
+		auto bl_addr = set_boot_loader(b, bl);
+		if (bl_addr.has_value()) {
+			b->getCpu()->setPC(bl_addr.value());
+			cnsl->put_string_lf("Bootloader loaded, type \"go\" to boot");
+		}
+	}
+	else {
+		cnsl->put_string_lf("Not booting: try \"loaddisk\" again or use \"cfgdisk\"");
+	}
+
+	return ok;
+}
+
 FLASHMEM void configure_disk(bus *const b, console *const cnsl)
 {
 	int type_ch = wait_for_key("1. RK05, 2. RL02, 3. RP06, 9. abort", cnsl, { '1', '2', '3', '9' });
 
 	bootloader_t bl = BL_NONE;
 	disk_device *dd = nullptr;
+	std::string  type_name;
 
 	if (type_ch == '1') {
+		type_name = "rk05";
 		add_new_rk05(b, cnsl);
 		dd = b->getRK05();
 		bl = BL_RK05;
 	}
 	else if (type_ch == '2') {
+		type_name = "rl02";
 		add_new_rl02(b, cnsl);
 		dd = b->getRL02();
 		bl = BL_RL02;
 	}
 	else if (type_ch == '3') {
+		type_name = "rp06";
 		add_new_rp06(b, cnsl);
 		dd = b->getRP06();
 		bl = BL_RP06;
@@ -438,8 +557,10 @@ FLASHMEM void configure_disk(bus *const b, console *const cnsl)
 		}
 
 		int ch = wait_for_key("Select cartridge to setup, 1. to add a cartridge, 2. to load a bootloader or 9. to exit", cnsl, keys_allowed);
-		if (ch == '9')
+		if (ch == '9') {
+			save_disk_configuration(cnsl, type_name, dd);
 			break;
+		}
 
 		if (ch == '1') {
 			auto image_file = select_disk_backend(cnsl);
@@ -746,6 +867,8 @@ FLASHMEM device *name_to_dev(bus *const b, const std::string & name)
 		return b->getRP06();
 	if (name == "deqna")
 		return b->getDEQNA();
+	if (name == "deuna" || name == "xu")
+		return b->getDEUNA();
 	return nullptr;
 }
 
@@ -1281,17 +1404,11 @@ FLASHMEM cmd_rc cmd_pcmon(console *const, const std::vector<std::string> & parts
 	return debugger_continue;
 }
 
-FLASHMEM cmd_rc cmd_deqna(console *const cnsl, const std::vector<std::string> & parts, bus *const b, cpu *const, debugger_state *const, kek_event_t *const)
+// returns a started transport for "linux,dev", "esp32", "teensy4.1" or "vxlan,host,port[,id]"
+FLASHMEM eth_transport *start_eth_transport(console *const cnsl, const std::string & which, const uint8_t mac[6])
 {
-	b->add_DEQNA(nullptr);  // disable & remove any existing
-
-	uint8_t mac[6] { };
-	get_deqna_mac(mac);
-	cnsl->put_string_lf(format("MAC address: %02x:%02x:%02x:%02x:%02x:%02x",
-			mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]));
-
 	eth_transport *dev  = nullptr;
-	auto           pars = split(parts[1], ",");
+	auto           pars = split(which, ",");
 	if (false) {
 	}
 #if defined(linux)
@@ -1322,31 +1439,93 @@ FLASHMEM cmd_rc cmd_deqna(console *const cnsl, const std::vector<std::string> & 
 		cnsl->put_string_lf(format("\"%s\" is not understood or parameters missing", pars[0].c_str()));
 	}
 
-	if (dev) {
-		if (false) {
-		}
+	if (!dev)
+		return nullptr;
+
 #if !defined(WAVESHARE_S3_ETH) && !defined(TEENSY4_1)
-		else if (!network_configured)
-			cnsl->put_string_lf("Please configure network first (cfgnet)");
+	if (!network_configured) {
+		cnsl->put_string_lf("Please configure network first (cfgnet)");
+		delete dev;
+		return nullptr;
+	}
 #endif
-		else if (dev->begin()) {
-			auto d = new deqna(b, mac, dev, cnsl->get_network_activity_flag());
-			if (d->begin()) {
-				cnsl->put_string_lf("DEQNA emulation initialized");
-				b->add_DEQNA(d);
-			}
-			else {
-				cnsl->put_string_lf("DEQNA emulation initialization failed");
-				delete d;
-				delete dev;
-			}
+	if (dev->begin() == false) {
+		cnsl->put_string_lf("Cannot initialize the network transport");
+		delete dev;
+		return nullptr;
+	}
+
+	return dev;
+}
+
+// only one network card at a time: they share the MAC address and transport
+FLASHMEM void start_eth_card(console *const cnsl, const std::vector<std::string> & parts, bus *const b, const bool is_deuna)
+{
+	if (parts.size() != 2) {
+		cnsl->put_string_lf("Parameter missing");
+		return;
+	}
+
+	b->add_DEQNA(nullptr);  // disable & remove any existing
+	b->add_DEUNA(nullptr);
+
+	uint8_t mac[6] { };
+	get_deqna_mac(mac);
+	cnsl->put_string_lf(format("MAC address: %02x:%02x:%02x:%02x:%02x:%02x",
+			mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]));
+
+	auto dev = start_eth_transport(cnsl, parts[1], mac);
+	if (!dev)
+		return;
+
+	// the card takes ownership of the transport
+	if (is_deuna) {
+		auto d = new deuna(b, mac, dev, cnsl->get_network_activity_flag());
+		if (d->begin()) {
+			b->add_DEUNA(d);
+			cnsl->put_string_lf("DEUNA emulation initialized");
 		}
 		else {
-			delete dev;
+			delete d;
+			cnsl->put_string_lf("DEUNA emulation initialization failed");
+		}
+	}
+	else {
+		auto d = new deqna(b, mac, dev, cnsl->get_network_activity_flag());
+		if (d->begin()) {
+			b->add_DEQNA(d);
+			cnsl->put_string_lf("DEQNA emulation initialized");
+		}
+		else {
+			delete d;
 			cnsl->put_string_lf("DEQNA emulation initialization failed");
 		}
 	}
+}
 
+FLASHMEM cmd_rc cmd_deqna(console *const cnsl, const std::vector<std::string> & parts, bus *const b, cpu *const, debugger_state *const, kek_event_t *const)
+{
+	start_eth_card(cnsl, parts, b, false);
+	return debugger_continue;
+}
+
+FLASHMEM cmd_rc cmd_deuna(console *const cnsl, const std::vector<std::string> & parts, bus *const b, cpu *const, debugger_state *const, kek_event_t *const)
+{
+	start_eth_card(cnsl, parts, b, true);
+	return debugger_continue;
+}
+
+FLASHMEM cmd_rc cmd_loaddisk(console *const cnsl, const std::vector<std::string> &, bus *const b, cpu *const, debugger_state *const, kek_event_t *const)
+{
+	if (restore_disk_configuration(b, cnsl) == false && get_configuration_string(DISK_CFG_FILE, "").empty())
+		cnsl->put_string_lf("No saved disk configuration");
+	return debugger_continue;
+}
+
+FLASHMEM cmd_rc cmd_forgetdisk(console *const cnsl, const std::vector<std::string> &, bus *const, cpu *const, debugger_state *const, kek_event_t *const)
+{
+	put_configuration_string(DISK_CFG_FILE, "");
+	cnsl->put_string_lf("Saved disk configuration removed");
 	return debugger_continue;
 }
 
@@ -1671,7 +1850,7 @@ constexpr const cmd_pair cmd_pairs[] {
 	{ "setsl", "hostname", "set syslog target", cmd_setsl, cmd_pair::par_yes },
 	{ "pts", "setting", "enable (1) / disable (0) timestamps", cmd_pts, cmd_pair::par_yes },
 	{ "turbo", "", "toggle turbo mode (cannot be interrupted)", cmd_turbo, cmd_pair::par_no },
-	{ "state", "[reset [hard]] x", "dump state of (or reset) a device: rl02, rk05, rp06, rp07, mmu, tm11, kw11l, cpu, dc11, dz11 or deqna", cmd_state, cmd_pair::par_yes },
+	{ "state", "[reset [hard]] x", "dump state of (or reset) a device: rl02, rk05, rp06, rp07, mmu, tm11, kw11l, cpu, dc11, dz11, deqna or deuna", cmd_state, cmd_pair::par_yes },
 	{ "mmures", "x", "resolve a virtual address", cmd_mmures, cmd_pair::par_yes },
 	{ "qi", "", "show queued interrupts", cmd_qi, cmd_pair::par_no },
 	{ "setreg", "x y", "set register x to value y (octal)", cmd_setreg, cmd_pair::par_yes },
@@ -1683,10 +1862,13 @@ constexpr const cmd_pair cmd_pairs[] {
 	{ "getmem", "a", "get memory (a=), in octal, one byte", cmd_getmem, cmd_pair::par_yes },
 	{ "toggle", "s t", "set switch (s=, 0...15 (decimal)) of the front panel to state (t=, 0 or 1)", cmd_toggle, cmd_pair::par_yes },
 	{ "pcmon", "x", "track for x cycles what memory addresses were read an instruction from", cmd_pcmon, cmd_pair::par_yes },
+	{ "deuna", "x[,y,z]", "DEUNA/DELUA (XU) emulation, same parameters as deqna", cmd_deuna, cmd_pair::par_yes },
 	{ "deqna", "x[,y,z]", "set deqna emulation to use (x): \"linux\" (tap), \"teensy4.1\", \"esp32\" or \"vxlan\" (with host (y) & port (z))", cmd_deqna, cmd_pair::par_yes },
 	{ "test", "x", "test the dz11/deqna/panel emulation, -r to continue until ^e is pressed, -d x: sleep x ms between each iteration", cmd_test, cmd_pair::par_yes },
 	{ "mdeqna", "mode", "set DEQNA monitor mode: none, filtered, ll-trace, everything", cmd_mdeqna, cmd_pair::par_yes },
 	{ "cfgdisk", "", "configure disk", cmd_cfgdisk, cmd_pair::par_no },
+	{ "loaddisk", "", "restore the disks saved by cfgdisk", cmd_loaddisk, cmd_pair::par_no },
+	{ "forgetdisk", "", "do not restore disks at startup", cmd_forgetdisk, cmd_pair::par_no },
 	{ "cdz11", "", "configure DZ11 device", cmd_cdz11, cmd_pair::par_no },
 	{ "setinthz", "freq", "set KW11-L interrupt frequency (Hz)", cmd_setinthz, cmd_pair::par_yes },
 	{ "getinthz", "", "get KW11-L interrupt frequency (Hz)", cmd_getinthz, cmd_pair::par_no },

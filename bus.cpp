@@ -9,6 +9,7 @@
 #include "bus.h"
 #include "cpu.h"
 #include "deqna.h"
+#include "deuna.h"
 #include "dz11.h"
 #include "kw11-l.h"
 #include "log.h"
@@ -47,6 +48,7 @@ bus::~bus()
 	delete dz11_;
 	delete rp06_;
 	delete deqna_;
+	delete deuna_;
 	delete m;
 }
 
@@ -185,6 +187,8 @@ void bus::reset(const bool hard)
 		rp06_->reset(hard);
 	if (deqna_)
 		deqna_->reset(hard);
+	if (deuna_)
+		deuna_->reset(hard);
 
 	mmu_->setMMR0(0);
 	mmu_->setMMR3(0);
@@ -194,6 +198,12 @@ void bus::add_DEQNA(deqna *const deqna_)
 {
 	delete this->deqna_;
 	this->deqna_ = deqna_;
+}
+
+void bus::add_DEUNA(deuna *const deuna_)
+{
+	delete this->deuna_;
+	this->deuna_ = deuna_;
 }
 
 void bus::add_RP06(rp06 *const rp06_)
@@ -517,6 +527,9 @@ uint16_t bus::read_IO(const uint16_t a, const word_mode_t word_mode, const int, 
 	if (rp06_ && a >= RP06_BASE && a < RP06_END)
 		return word_mode == wm_byte ? rp06_->read_byte(a) : rp06_->read_word(a);
 
+	if (deuna_ && a >= DEUNA_BASE && a < DEUNA_END)
+		return word_mode == wm_byte ? deuna_->read_byte(a) : deuna_->read_word(a);
+
 	if (deqna_ && a >= DEQNA_BASE && a < DEQNA_END)
 		return word_mode == wm_byte ? deqna_->read_byte(a) : deqna_->read_word(a);
 
@@ -787,6 +800,11 @@ bool bus::write_IO(const uint16_t a, const word_mode_t word_mode, const int page
 
 	if (rp06_ && a >= RP06_BASE && a < RP06_END) {
 		word_mode == wm_byte ? rp06_->write_byte(a, value) : rp06_->write_word(a, value);
+		return false;
+	}
+
+	if (deuna_ && a >= DEUNA_BASE && a < DEUNA_END) {
+		word_mode == wm_byte ? deuna_->write_byte(a, value) : deuna_->write_word(a, value);
 		return false;
 	}
 

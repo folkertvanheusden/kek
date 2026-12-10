@@ -52,6 +52,7 @@
 class console;
 class cpu;
 class deqna;
+class deuna;
 class kw11_l;
 class memory;
 #if !defined(TEENSY4_1)
@@ -80,6 +81,7 @@ private:
 	dz11    *dz11_   { nullptr };
 	rp06    *rp06_   { nullptr };
 	deqna   *deqna_  { nullptr };
+	deuna   *deuna_  { nullptr };
 
 	uint16_t microprogram_break_register { 0 };
 
@@ -133,6 +135,7 @@ public:
 	void del_DZ11  ();
 	void add_RP06  (rp06   *const rp06_  );
 	void add_DEQNA (deqna  *const deqna_ );
+	void add_DEUNA (deuna  *const deuna_ );
 
 	memory *getRAM()    { return m;       }
 	cpu    *getCpu()    { return c;       }
@@ -148,6 +151,7 @@ public:
 #endif
 	rp06   *getRP06()   { return rp06_;   }
 	deqna  *getDEQNA()  { return deqna_;  }
+	deuna  *getDEUNA()  { return deuna_;  }
 
 	uint16_t read(const uint16_t a, const word_mode_t word_mode, const int run_mode, const d_i_space_t s = i_space);
 	uint8_t  read_byte(const uint16_t a) override { return read(a, wm_byte, c->getPSW_runmode()); }

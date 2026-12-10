@@ -351,7 +351,7 @@ std::string get_configuration_string(const std::string & file, const std::string
 	FILE *fh = fopen(file_in_user_home(file).c_str(), "r");
 	if (!fh)
 		return default_value;
-	char buffer[64];
+	char buffer[1024] { };
 	(void)fgets(buffer, sizeof buffer, fh);
 	fclose(fh);
 

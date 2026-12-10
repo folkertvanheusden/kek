@@ -66,6 +66,7 @@ set(APP_SOURCES
   ddp.cpp
   debugger.cpp
   deqna.cpp
+  deuna.cpp
   device.cpp
   disk_backend.cpp
   disk_backend_file.cpp

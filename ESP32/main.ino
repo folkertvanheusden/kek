@@ -668,6 +668,13 @@ FLASHMEM void setup() {
   vTaskStartScheduler();
 #else
   cnsl->put_string_lf("PDP-11/70 emulator, (C) Folkert van Heusden");
+
+  try {
+    restore_disk_configuration(b, cnsl);
+  }
+  catch(...) {
+    cnsl->put_string_lf("Cannot restore the disk configuration");
+  }
 #endif
 }
 
