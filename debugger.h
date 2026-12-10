@@ -11,5 +11,7 @@ void debugger(console *const cnsl, bus *const b, kek_event_t *const stop_event, 
 
 bool restore_disk_configuration(bus *const b, console *const cnsl);
 bool restore_network_card(bus *const b, console *const cnsl);
+bool restore_configuration(bus *const b, console *const cnsl);
+void autoboot(console *const cnsl, bus *const b, kek_event_t *const stop_event);
 
 void simple_run(console *const cnsl, bus *const b, kek_event_t *const stop_event);

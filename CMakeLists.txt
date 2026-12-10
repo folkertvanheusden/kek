@@ -76,6 +76,8 @@ set(APP_SOURCES
   eth_transport.cpp
   eth_transport_linux.cpp
   eth_transport_vxlan.cpp
+  eth_transport_multinet.cpp
+  mac_nat.cpp
   kw11-l.cpp
   loaders.cpp
   log.cpp

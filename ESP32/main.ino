@@ -513,6 +513,8 @@ FLASHMEM void emit_reset_reason() {
 #endif
 }
 
+static bool boot_when_ready = false;
+
 FLASHMEM void setup() {
 	Serial.begin(115200);
 	while(!Serial)
@@ -641,7 +643,7 @@ FLASHMEM void setup() {
 	cs->println("* Starting KW11-L");
 	b->getKW11_L()->begin(cnsl);
 
-#if !defined(BUILD_FOR_PICO2W) && (defined(NEOPIXELS_PIN) || defined(HEARTBEAT_PIN))
+#if !defined(BUILD_FOR_PICO2W) && (defined(NEOPIXELS_PIN) || defined(HEARTBEAT_PIN) || defined(DISK_LED_PIN))
 	cs->println("Starting panel");
 	xTaskCreate(&console_thread_wrapper_panel, "panel", 2048, cnsl, 1, nullptr);
 #endif
@@ -670,8 +672,7 @@ FLASHMEM void setup() {
   cnsl->put_string_lf("PDP-11/70 emulator, (C) Folkert van Heusden");
 
   try {
-    restore_disk_configuration(b, cnsl);
-    restore_network_card(b, cnsl);
+    boot_when_ready = restore_configuration(b, cnsl);
   }
   catch(...) {
     cnsl->put_string_lf("Cannot restore the configuration");
@@ -682,6 +683,10 @@ FLASHMEM void setup() {
 FLASHMEM void loop() {
 #if !defined(TEENSY4_1)
   try {
+    if (boot_when_ready) {  // only at power up
+      boot_when_ready = false;
+      autoboot(cnsl, b, &stop_event);
+    }
     debugger(cnsl, b, &stop_event, { });
     c->reset();
   }

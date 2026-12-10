@@ -51,6 +51,12 @@
 #include "eth_transport_teensy4_1.h"
 #endif
 #include "eth_transport_vxlan.h"
+#if defined(linux) || defined(ESP32)
+#include "eth_transport_multinet.h"
+#endif
+#if defined(ESP32)
+#include "eth_transport_wifi.h"
+#endif
 #include "kw11-l.h"
 #include "loaders.h"
 #include "log.h"
@@ -90,6 +96,7 @@ extern SdFs SDinstance;
 #define DZ11_CFG_FILE "dz11.json"
 #define DISK_CFG_FILE "disks.cfg"
 #define ETH_CFG_FILE  "eth.cfg"
+#define BOOT_CFG_FILE "autoboot.cfg"
 
 FLASHMEM std::optional<disk_backend *> select_nbd_server(console *const cnsl)
 {
@@ -1405,7 +1412,7 @@ FLASHMEM cmd_rc cmd_pcmon(console *const, const std::vector<std::string> & parts
 	return debugger_continue;
 }
 
-// returns a started transport for "linux,dev", "esp32", "teensy4.1" or "vxlan,host,port[,id]"
+// returns a started transport for "vxlan,host,port[,id]", "multinet,host,port", "linux,dev", "esp32" or "teensy4.1"
 FLASHMEM eth_transport *start_eth_transport(console *const cnsl, const std::string & which, const uint8_t mac[6])
 {
 	eth_transport *dev  = nullptr;
@@ -1436,6 +1443,21 @@ FLASHMEM eth_transport *start_eth_transport(console *const cnsl, const std::stri
 		else
 			cnsl->put_string_lf("Invalid parameter count");
 	}
+#if defined(linux) || defined(ESP32)
+	else if (pars[0] == "multinet") {
+		if (pars.size() == 3) {
+#if defined(ESP32)
+			eth_transport *ip = new eth_transport_wifi();
+#else
+			eth_transport *ip = nullptr;  // DECnet only
+#endif
+			dev = new eth_transport_multinet(pars[1], std::stoi(pars[2]), ip);
+		}
+		else {
+			cnsl->put_string_lf("Invalid parameter count");
+		}
+	}
+#endif
 	else {
 		cnsl->put_string_lf(format("\"%s\" is not understood or parameters missing", pars[0].c_str()));
 	}
@@ -1460,11 +1482,11 @@ FLASHMEM eth_transport *start_eth_transport(console *const cnsl, const std::stri
 }
 
 // only one network card at a time: they share the MAC address and transport
-FLASHMEM void start_eth_card(console *const cnsl, const std::vector<std::string> & parts, bus *const b, const bool is_deuna)
+FLASHMEM bool start_eth_card(console *const cnsl, const std::vector<std::string> & parts, bus *const b, const bool is_deuna)
 {
 	if (parts.size() != 2) {
 		cnsl->put_string_lf("Parameter missing");
-		return;
+		return false;
 	}
 
 	b->add_DEQNA(nullptr);  // disable & remove any existing
@@ -1473,7 +1495,7 @@ FLASHMEM void start_eth_card(console *const cnsl, const std::vector<std::string>
 	if (parts[1] == "off") {
 		put_configuration_string(ETH_CFG_FILE, "");
 		cnsl->put_string_lf("Network card removed");
-		return;
+		return true;
 	}
 
 	uint8_t mac[6] { };
@@ -1483,7 +1505,7 @@ FLASHMEM void start_eth_card(console *const cnsl, const std::vector<std::string>
 
 	auto dev = start_eth_transport(cnsl, parts[1], mac);
 	if (!dev)
-		return;
+		return false;
 
 	// the card takes ownership of the transport
 	if (is_deuna) {
@@ -1492,6 +1514,7 @@ FLASHMEM void start_eth_card(console *const cnsl, const std::vector<std::string>
 			b->add_DEUNA(d);
 			cnsl->put_string_lf("DEUNA emulation initialized");
 			put_configuration_string(ETH_CFG_FILE, "deuna;" + parts[1]);
+			return true;
 		}
 		else {
 			delete d;
@@ -1504,12 +1527,15 @@ FLASHMEM void start_eth_card(console *const cnsl, const std::vector<std::string>
 			b->add_DEQNA(d);
 			cnsl->put_string_lf("DEQNA emulation initialized");
 			put_configuration_string(ETH_CFG_FILE, "deqna;" + parts[1]);
+			return true;
 		}
 		else {
 			delete d;
 			cnsl->put_string_lf("DEQNA emulation initialization failed");
 		}
 	}
+
+	return false;
 }
 
 // the card of the last successful "deuna" or "deqna" command: "card;parameters"
@@ -1531,15 +1557,15 @@ FLASHMEM bool restore_network_card(bus *const b, console *const cnsl)
 #endif
 
 	cnsl->put_string_lf(format("%s %s", parts[0].c_str(), parts[1].c_str()));
-	start_eth_card(cnsl, parts, b, parts[0] == "deuna");
-
-	return true;
+	return start_eth_card(cnsl, parts, b, parts[0] == "deuna");
 }
 
 FLASHMEM cmd_rc cmd_loadeth(console *const cnsl, const std::vector<std::string> &, bus *const b, cpu *const, debugger_state *const, kek_event_t *const)
 {
-	if (restore_network_card(b, cnsl) == false)
+	if (get_configuration_string(ETH_CFG_FILE, "").empty())
 		cnsl->put_string_lf("No saved network card");
+	else
+		restore_network_card(b, cnsl);
 	return debugger_continue;
 }
 
@@ -1559,6 +1585,20 @@ FLASHMEM cmd_rc cmd_loaddisk(console *const cnsl, const std::vector<std::string>
 {
 	if (restore_disk_configuration(b, cnsl) == false && get_configuration_string(DISK_CFG_FILE, "").empty())
 		cnsl->put_string_lf("No saved disk configuration");
+	return debugger_continue;
+}
+
+FLASHMEM cmd_rc cmd_autoboot(console *const cnsl, const std::vector<std::string> & parts, bus *const, cpu *const, debugger_state *const, kek_event_t *const)
+{
+	if (parts.size() == 2)
+		put_configuration_string(BOOT_CFG_FILE, parts[1] == "off" ? parts[1] : std::to_string(atoi(parts[1].c_str())));
+
+	const int seconds = atoi(get_configuration_string(BOOT_CFG_FILE, "5").c_str());
+	if (seconds > 0)
+		cnsl->put_string_lf(format("Autoboot after %d seconds", seconds));
+	else
+		cnsl->put_string_lf("Autoboot is off");
+
 	return debugger_continue;
 }
 
@@ -1903,13 +1943,14 @@ constexpr const cmd_pair cmd_pairs[] {
 	{ "toggle", "s t", "set switch (s=, 0...15 (decimal)) of the front panel to state (t=, 0 or 1)", cmd_toggle, cmd_pair::par_yes },
 	{ "pcmon", "x", "track for x cycles what memory addresses were read an instruction from", cmd_pcmon, cmd_pair::par_yes },
 	{ "deuna", "x[,y,z]", "DEUNA/DELUA (XU) emulation, same parameters as deqna, or \"off\"", cmd_deuna, cmd_pair::par_yes },
-	{ "deqna", "x[,y,z]", "set deqna emulation to use (x): \"linux\" (tap), \"teensy4.1\", \"esp32\" or \"vxlan\" (with host (y) & port (z))", cmd_deqna, cmd_pair::par_yes },
+	{ "deqna", "x[,y,z]", "set deqna emulation to use (x): \"vxlan\" or \"multinet\" (with host (y) & port (z)), \"linux\" (tap), \"teensy4.1\" or \"esp32\"", cmd_deqna, cmd_pair::par_yes },
 	{ "loadeth", "", "restore the saved network card (\"deuna off\" forgets it)", cmd_loadeth, cmd_pair::par_no },
 	{ "test", "x", "test the dz11/deqna/panel emulation, -r to continue until ^e is pressed, -d x: sleep x ms between each iteration", cmd_test, cmd_pair::par_yes },
 	{ "mdeqna", "mode", "set DEQNA monitor mode: none, filtered, ll-trace, everything", cmd_mdeqna, cmd_pair::par_yes },
 	{ "cfgdisk", "", "configure disk", cmd_cfgdisk, cmd_pair::par_no },
 	{ "loaddisk", "", "restore the disks saved by cfgdisk", cmd_loaddisk, cmd_pair::par_no },
 	{ "forgetdisk", "", "do not restore disks at startup", cmd_forgetdisk, cmd_pair::par_no },
+	{ "autoboot", "[seconds|off]", "countdown at power up before the saved setup is booted", cmd_autoboot, cmd_pair::par_optional },
 	{ "cdz11", "", "configure DZ11 device", cmd_cdz11, cmd_pair::par_no },
 	{ "setinthz", "freq", "set KW11-L interrupt frequency (Hz)", cmd_setinthz, cmd_pair::par_yes },
 	{ "getinthz", "", "get KW11-L interrupt frequency (Hz)", cmd_getinthz, cmd_pair::par_no },
@@ -2181,6 +2222,41 @@ FLASHMEM bool debugger_do(debugger_state *const state, console *const cnsl, bus 
 
 	cnsl->put_string_lf(format("Command %s is unknown", parts[0].c_str()));
 	return true;
+}
+
+// restore the saved setup. true when everything that was saved is working
+FLASHMEM bool restore_configuration(bus *const b, console *const cnsl)
+{
+	const bool disks = restore_disk_configuration(b, cnsl);
+	const bool card  = get_configuration_string(ETH_CFG_FILE, "").empty() || restore_network_card(b, cnsl);
+
+	return disks && card;
+}
+
+// like u-boot: start the PDP-11 unless a key is pressed during the countdown
+FLASHMEM void autoboot(console *const cnsl, bus *const b, kek_event_t *const stop_event)
+{
+	const std::string setting = get_configuration_string(BOOT_CFG_FILE, "5");
+	const int         seconds = atoi(setting.c_str());  // "off" gives 0
+	if (seconds <= 0)
+		return;
+
+	cnsl->flush_input();
+	cnsl->put_string("Hit any key to stop autoboot: ");
+	for(int i=seconds; i>0; i--) {
+		cnsl->put_string(format("%d ", i));
+		if (cnsl->wait_char(1000).has_value()) {
+			cnsl->put_string_lf("");
+			cnsl->put_string_lf("Autoboot stopped, type \"go\" to boot");
+			cnsl->flush_input();
+			return;
+		}
+	}
+	cnsl->put_string_lf("0");
+
+	b->set_debug_mode();
+	debugger_state state;
+	debugger_do(&state, cnsl, b, stop_event, "go");
 }
 
 FLASHMEM void debugger(console *const cnsl, bus *const b, kek_event_t *const stop_event, const std::optional<std::string> & init)
