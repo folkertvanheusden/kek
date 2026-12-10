@@ -116,6 +116,22 @@ Start the PDP-11 with:
 
     go
 
+The disk setup is saved when the menu is left with `9`. At the next power-up the board starts WiFi, opens the disks and loads
+the bootloader by itself, so only `go` is needed. Use `loaddisk` to try again (e.g. when the NBD server was not running) and
+`forgetdisk` to turn this off.
+
+### Ethernet (XU)
+
+The PDP-11 gets a DEUNA/DELUA, with its frames tunneled over VXLAN to a Linux box. On that box, with `br0` being a bridge
+that contains the wired network interface:
+
+    sudo ip link add vxlan0 type vxlan id 0 remote <ip of the ESP32> dstport 4789
+    sudo ip link set vxlan0 master br0 up
+
+At the emulator prompt, before `go` (this is not saved):
+
+    deuna vxlan,<ip of the Linux box>,4789
+
 Ctrl+E stops the emulation and returns to the prompt. Shut down the PDP-11 OS (or at least `sync`) before resetting the board.
 
 
@@ -152,9 +168,13 @@ Changes in this fork, on top of upstream commit 11aa556.
 * RP06/RH70: added the drive type and CS3 registers, look ahead is read only, attention summary is write 1 to clear,
   CS1 keeps the function code, bus and disk address advance after a transfer, missing drives are reported as such.
 * MMU: MMR3 bit 3 reads as zero, as on a real 11/70.
+* New DEUNA/DELUA (XU) Ethernet emulation, `deuna` command. It behaves as a DELUA and uses the same transports as `deqna`.
+* `cfgdisk` saves the disk setup, which is restored at power-up on the ESP32. New commands `loaddisk` and `forgetdisk`.
+* NBD: no more crash (double free) when the server cannot be reached.
+* VXLAN: full size Ethernet frames are no longer cut off.
 
 Tested: pdp11_os (RL02 and RP06) and RSX-11M-PLUS V4.6 (RP06) boot in the Linux build. pdp11_os from RL02 over NBD has also booted on the ESP32-S3.
-RSX has not been tried on the ESP32.
+RSX has not been tried on the ESP32. The DEUNA has been tested in the Linux build only: ping from pdp11_os, and DECnet line up in RSX.
 
 
 more info
