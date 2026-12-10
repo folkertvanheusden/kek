@@ -192,6 +192,10 @@ Changes in this fork, on top of upstream commit 11aa556.
 * Faster emulation, on the ESP32-S3 about twice the speed under pdp11_os: the MMU access table is no longer copied for
   every memory access, the interrupt check is cheaper, `go` uses the plain run loop unless tracing or breakpoints are
   wanted, and the hot code runs from internal RAM.
+* A further third faster on the ESP32-S3 DevKitC: switch statements may use jump tables again, no stack protector and
+  assertions, and cheaper MMU checks.
+* Logging is a build switch: the target `esp32s3_devkit_n16r8_nolog` leaves it all out, for about 14% more speed but no
+  `log` or trace output. Build with `cd ESP32 && pio run -e esp32s3_devkit_n16r8_nolog -t upload`.
 * New `multinet` network mode: IP straight over the WiFi of the board, DECnet over a Multinet link to a router.
 * ESP32: boots the saved setup after a countdown, see `autoboot`.
 * ESP32: WiFi power saving is off. Ping to the board went from about 130 ms to 4 ms; boot and disk speed did not change.

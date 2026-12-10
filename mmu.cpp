@@ -8,7 +8,6 @@
 #include "utils.h"
 
 
-constexpr const int di_ena_mask[4] = { 4, 2, 0, 1 };
 
 mmu::mmu()
 {
@@ -130,11 +129,6 @@ void mmu::setMMR3(const uint16_t value)
 	// the 11/70 has no bit 3 (CSM enable): software tests it to detect CSM
 	MMR3 = value & 067;
 	update_io_base();
-}
-
-HOTCODE bool mmu::get_use_data_space(const int run_mode) const
-{
-	return MMR3 & di_ena_mask[run_mode];
 }
 
 void mmu::clearMMR1()
@@ -348,9 +342,13 @@ void mmu::mmudebug(const uint16_t a)
 
 HOTCODE void mmu::verify_page_access(const ppi_t page_index, const bool is_write)
 {
-	const auto [ trap_action, access_control ] = get_trap_action(page_index, is_write);
-	if (trap_action == T_PROCEED) [[likely]]
+	// the access control values of get_trap_action() that let a read or a write proceed
+	constexpr const unsigned may_read  = (1 << 2) | (1 << 5) | (1 << 6);
+	constexpr const unsigned may_write = 1 << 6;
+	if (((is_write ? may_write : may_read) >> get_access_control(page_index)) & 1) [[likely]]
 		return;
+
+	const auto [ trap_action, access_control ] = get_trap_action(page_index, is_write);
 
 	if (is_locked() == false) {
 		uint16_t temp = getMMR0();
@@ -538,10 +536,4 @@ mmu *mmu::deserialize(const JsonVariantConst j, memory *const mem, cpu *const c)
 }
 #endif
 
-HOTCODE void mmu::MMRStartInstruction(const uint16_t pc)
-{
-	if (!isMMR1Locked()) {
-		setMMR2(pc);
-		clearMMR1();
-	}
-}
+

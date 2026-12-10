@@ -103,7 +103,8 @@ public:
 	int      get_pdr_len        (const ppi_t page_index) { return (pages[page_index].pdr >> 8) & 127; }
 	int      get_pdr_direction  (const ppi_t page_index) { return pages[page_index].pdr & 8; }
 	uint32_t get_physical_memory_offset(const ppi_t page_index) const { return pages[page_index].par_preshifted; }
-	bool     get_use_data_space(const int run_mode) const;
+	// MMR3 has a "use data space" bit per mode: kernel 4, supervisor 2, user 1
+	bool     get_use_data_space(const int run_mode) const { return MMR3 & ((0x1024 >> (run_mode * 4)) & 7); }
 	uint32_t get_io_base() const { return io_base; }
 
 	memory_addresses_t            calculate_physical_address(const int run_mode, const uint16_t a) const;
@@ -121,7 +122,13 @@ public:
 	void     setMMR2(const uint16_t value);
 	void     setMMR3(const uint16_t value);
 
-	void     MMRStartInstruction(const uint16_t pc);
+	void     MMRStartInstruction(const uint16_t pc) {  // for every instruction
+		if (!(MMR0 & 0160000)) {
+			MMR2   = pc;
+			MMR1   = 0;
+			MMR1nr = false;
+		}
+	}
 
 	bool     isMMR1Locked() const { return MMR0 & 0160000; }
 	void     clearMMR1();
