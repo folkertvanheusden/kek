@@ -12,6 +12,7 @@
 #include "bus.h"
 #include "console_esp32.h"
 #include "cpu.h"
+#include "disk_activity.h"
 #if defined(BUILD_FOR_PICO2W)
 #include "pico2w.h"
 #elif defined(TEENSY4_1)
@@ -90,12 +91,73 @@ void test_leds(Adafruit_NeoPixel *const pixels, const int n_leds, const uint8_t 
 Adafruit_NeoPixel *pixels = nullptr;
 #endif
 
+#if defined(DISK_LED_PIN)
+// colour per drive: red, green, blue as parts of 8
+static const uint8_t drive_colours[3][4][3] {
+	{ { 0, 8, 8 }, { 8, 3, 0 }, { 4, 0, 8 }, { 8, 8, 8 } },  // RK0 cyan,  RK1 orange, RK2 purple,  RK3 white
+	{ { 0, 8, 0 }, { 0, 0, 8 }, { 8, 6, 0 }, { 8, 0, 8 } },  // RL0 green, RL1 blue,   RL2 yellow,  RL3 magenta
+	{ { 8, 0, 0 }, { 8, 2, 4 }, { 2, 8, 4 }, { 8, 8, 8 } },  // RP0 red
+};
+
+constexpr const int led_read_level  = 1;   // times 8: dim
+constexpr const int led_write_level = 16;  // times 8: bright
+
+static void show_drive(const int bit, const bool is_write)
+{
+	const uint8_t *const colour = drive_colours[bit / 8][(bit & 7) % 4];
+	const int            level  = is_write ? led_write_level : led_read_level;
+
+	rgbLedWrite(DISK_LED_PIN, colour[0] * level, colour[1] * level, colour[2] * level);
+}
+#endif
+
 void console_esp32::panel_update_thread()
 {
 	DOLOG(log_ss::LS_COMM, "panel task started");
 	cpu *const c = b->getCpu();
 
-#if defined(NEOPIXELS_PIN)
+#if defined(DISK_LED_PIN)
+	rgbLedWrite(DISK_LED_PIN, 0, 0, 0);
+
+	int      last_bit  = 0;
+	uint32_t last_push = 0;
+
+	while(!stop_panel) {
+		const uint32_t reads  = disk_activity_read .exchange(0);
+		const uint32_t writes = disk_activity_write.exchange(0);
+		const uint32_t both   = reads | writes;
+
+		if (both) {  // when more drives are busy, show them in turn
+			do
+				last_bit = (last_bit + 1) % 24;
+			while((both & (1u << last_bit)) == 0);
+
+			show_drive(last_bit, writes & (1u << last_bit));
+			vTaskDelay(pdMS_TO_TICKS(40));
+			rgbLedWrite(DISK_LED_PIN, 0, 0, 0);
+		}
+		vTaskDelay(pdMS_TO_TICKS(20));
+
+		if (millis() - last_push >= uint32_t(1000 / refreshrate)) {
+			last_push = millis();
+			if (p_blinkenlights)
+				p_blinkenlights->push(b, running_flag);
+			if (p_ddp)
+				p_ddp->push(this, b, brightness);
+		}
+
+		if (do_test_panel) {
+			do_test_panel = false;
+			for(int bit=0; bit<24; bit += (bit % 8 == 3) ? 5 : 1) {
+				show_drive(bit, true);
+				vTaskDelay(pdMS_TO_TICKS(300));
+			}
+			rgbLedWrite(DISK_LED_PIN, 0, 0, 0);
+		}
+	}
+
+	rgbLedWrite(DISK_LED_PIN, 0, 0, 0);
+#elif defined(NEOPIXELS_PIN)
 	constexpr const uint8_t n_leds = 64;
 #if defined(GRBW_PIXELS)
 	pixels = new Adafruit_NeoPixel(n_leds, NEOPIXELS_PIN, NEO_GRBW + NEO_KHZ800);

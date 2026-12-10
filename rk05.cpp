@@ -6,6 +6,7 @@
 
 #include "bus.h"
 #include "cpu.h"
+#include "disk_activity.h"
 #include "error.h"
 #include "gen.h"
 #include "log.h"
@@ -154,6 +155,7 @@ void rk05::write_word(const uint16_t addr, const uint16_t v)
 			}
 			else if (func == 1) { // write
 				*disk_write_activity = true;
+				note_disk_activity(DISK_RK05, device, true);
 
 				DOLOG(log_ss::LS_DISK, "RK05 drive %d position sec %d surf %d cyl %d, reclen %zo, WRITE to %o, mem: %o", device, sector, surface, cylinder, reclen, diskoffb, memoff);
 
@@ -203,6 +205,7 @@ void rk05::write_word(const uint16_t addr, const uint16_t v)
 			}
 			else if (func == 2) { // read
 				*disk_read_activity = true;
+				note_disk_activity(DISK_RK05, device, false);
 
 				DOLOG(log_ss::LS_DISK, "RK05 drive %d position sec %d surf %d cyl %d, reclen %zo, READ from %o, mem: %o", device, sector, surface, cylinder, reclen, diskoffb, memoff);
 

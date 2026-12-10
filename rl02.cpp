@@ -6,6 +6,7 @@
 
 #include "bus.h"
 #include "cpu.h"
+#include "disk_activity.h"
 #include "error.h"
 #include "gen.h"
 #include "log.h"
@@ -255,6 +256,7 @@ void rl02::write_word(const uint16_t addr, uint16_t v)
 		else if (command == 5) {  // write data
 			if (disk_write_activity)
 				*disk_write_activity = true;
+			note_disk_activity(DISK_RL02, device, true);
 
 			uint32_t memory_address   = get_bus_address();
 
@@ -308,6 +310,7 @@ void rl02::write_word(const uint16_t addr, uint16_t v)
 		else if (command == 6 || command == 7) {  // read data / read data without header check
 			if (disk_read_activity)
 				*disk_read_activity = true;
+			note_disk_activity(DISK_RL02, device, false);
 
 			uint32_t memory_address   = get_bus_address();
 

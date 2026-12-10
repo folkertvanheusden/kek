@@ -7,6 +7,7 @@
 
 #include "bus.h"
 #include "cpu.h"
+#include "disk_activity.h"
 #include "error.h"
 #include "gen.h"
 #include "log.h"
@@ -249,6 +250,7 @@ void rp06::write_word(const uint16_t addr, uint16_t v)
 					*disk_read_activity  = true;
 				else
 					*disk_write_activity = true;
+				note_disk_activity(DISK_RP06, 0, function_code != 070);
 				uint32_t offs = compute_offset();
 				uint32_t addr = getphysaddr();
 
