@@ -84,6 +84,41 @@ Note that you need to use different pins for the MAX232 connection when you want
 If possible, use a waveshare-esp32-s3-eth: that device can do Ethernet for the emulated system over its Ethernet port.
 
 
+Booting on the ESP32
+--------------------
+
+Open the serial console at 115200 baud:
+
+    minicom -D /dev/ttyACM0 -b 115200
+
+Set up WiFi once. At `Enter SSID[|PSK]:` type e.g. `mynetwork|mypassword`:
+
+    cfgnet
+
+After a reset the settings are remembered, so only this is needed:
+
+    startnet
+
+Serve the disk image from a PC with nbdkit (`-o` is needed). Use a copy, the emulator writes to it:
+
+    nbdkit -f -o -p 10809 file disk.img
+
+Then at the emulator prompt type `cfgdisk` and answer:
+
+1. disk type: `1` RK05, `2` RL02 or `3` RP06
+2. `1` to add a cartridge
+3. `2` for a network disk, then the IP address of the PC and port `10809`
+   (or `1` for an image on the SD card, then its filename)
+4. `2` to load the bootloader
+5. `9` to exit the menu
+
+Start the PDP-11 with:
+
+    go
+
+Ctrl+E stops the emulation and returns to the prompt. Shut down the PDP-11 OS (or at least `sync`) before resetting the board.
+
+
 Raspberry PI PICO2W
 -------------------
 Wiring of SDCARD:
@@ -99,6 +134,27 @@ The PICO2W version needs platformio to be build.
     pio run
 
 Then copy PICO2W/.pio/build/BUILD\_FOR\_PICO2W/firmware.uf2 to the PICO.
+
+
+Changelog
+---------
+
+Changes in this fork, on top of upstream commit 11aa556.
+
+2026-12-10
+
+* ESP32: new target `esp32s3_devkit_n16r8` for a plain ESP32-S3 DevKitC N16R8 (16 MB flash, 8 MB PSRAM, NeoPixel on GPIO 48).
+  Build and upload with `cd ESP32 && pio run -e esp32s3_devkit_n16r8 -t upload`.
+  SD card: CS 10, MOSI 11, SCK 12, MISO 13. Serial port on the DZ-11: TX 17, RX 18.
+* 11/70 Unibus map implemented for RL02 and RK05.
+* Console: setting the transmit interrupt enable now interrupts at once, and no parity bit is added to input.
+* DZ-11: master clear no longer interrupts, so vector autodetection finds the right vector.
+* RP06/RH70: added the drive type and CS3 registers, look ahead is read only, attention summary is write 1 to clear,
+  CS1 keeps the function code, bus and disk address advance after a transfer, missing drives are reported as such.
+* MMU: MMR3 bit 3 reads as zero, as on a real 11/70.
+
+Tested: pdp11_os (RL02 and RP06) and RSX-11M-PLUS V4.6 (RP06) boot in the Linux build. pdp11_os from RL02 over NBD has also booted on the ESP32-S3.
+RSX has not been tried on the ESP32.
 
 
 more info
