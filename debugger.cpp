@@ -1602,10 +1602,14 @@ FLASHMEM cmd_rc cmd_autoboot(console *const cnsl, const std::vector<std::string>
 	return debugger_continue;
 }
 
-FLASHMEM cmd_rc cmd_forgetdisk(console *const cnsl, const std::vector<std::string> &, bus *const, cpu *const, debugger_state *const, kek_event_t *const)
+FLASHMEM cmd_rc cmd_forgetdisk(console *const cnsl, const std::vector<std::string> &, bus *const b, cpu *const, debugger_state *const, kek_event_t *const)
 {
+	b->add_rk05(nullptr);
+	b->add_rl02(nullptr);
+	b->add_RP06(nullptr);
+
 	put_configuration_string(DISK_CFG_FILE, "");
-	cnsl->put_string_lf("Saved disk configuration removed");
+	cnsl->put_string_lf("Disks removed, also from the saved configuration");
 	return debugger_continue;
 }
 
@@ -1949,7 +1953,7 @@ constexpr const cmd_pair cmd_pairs[] {
 	{ "mdeqna", "mode", "set DEQNA monitor mode: none, filtered, ll-trace, everything", cmd_mdeqna, cmd_pair::par_yes },
 	{ "cfgdisk", "", "configure disk", cmd_cfgdisk, cmd_pair::par_no },
 	{ "loaddisk", "", "restore the disks saved by cfgdisk", cmd_loaddisk, cmd_pair::par_no },
-	{ "forgetdisk", "", "do not restore disks at startup", cmd_forgetdisk, cmd_pair::par_no },
+	{ "forgetdisk", "", "remove all disks, now and from the saved setup", cmd_forgetdisk, cmd_pair::par_no },
 	{ "autoboot", "[seconds|off]", "countdown at power up before the saved setup is booted", cmd_autoboot, cmd_pair::par_optional },
 	{ "cdz11", "", "configure DZ11 device", cmd_cdz11, cmd_pair::par_no },
 	{ "setinthz", "freq", "set KW11-L interrupt frequency (Hz)", cmd_setinthz, cmd_pair::par_yes },

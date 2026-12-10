@@ -121,7 +121,7 @@ Ctrl+E stops the emulation and returns to the prompt. Shut down the PDP-11 OS (o
 The disk setup is saved when the menu is left with `9`. At the next power-up the board starts WiFi, opens the disks, loads
 the bootloader and, after a countdown that any key stops, boots by itself. `autoboot 10` changes the countdown,
 `autoboot off` leaves it at the prompt. Use `loaddisk` to try again (e.g. when the NBD server was not running) and
-`forgetdisk` to turn this off.
+`forgetdisk` to remove the disks, both the loaded ones and the saved setup.
 
 ### Ethernet (XU)
 
@@ -185,7 +185,7 @@ Changes in this fork, on top of upstream commit 11aa556.
   CS1 keeps the function code, bus and disk address advance after a transfer, missing drives are reported as such.
 * MMU: MMR3 bit 3 reads as zero, as on a real 11/70.
 * New DEUNA/DELUA (XU) Ethernet emulation, `deuna` command. It behaves as a DELUA and uses the same transports as `deqna`.
-* `cfgdisk` saves the disk setup, which is restored at power-up on the ESP32. New commands `loaddisk` and `forgetdisk`.
+* `cfgdisk` saves the disk setup, which is restored at power-up on the ESP32. New commands `loaddisk` and `forgetdisk`, the latter also unloads the disks.
 * The `deuna`/`deqna` setting is saved and restored the same way, see `loadeth` and `deuna off`.
 * NBD: no more crash (double free) when the server cannot be reached.
 * VXLAN: full size Ethernet frames are no longer cut off.

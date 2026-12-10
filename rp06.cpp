@@ -36,6 +36,8 @@ rp06::rp06(bus *const b, abool *const disk_read_activity, abool *const disk_writ
 
 rp06::~rp06()
 {
+	for(auto fh : fhs)
+		delete fh;
 }
 
 void rp06::begin()
