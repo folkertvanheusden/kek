@@ -127,7 +127,8 @@ void mmu::setMMR2(const uint16_t value)
 
 void mmu::setMMR3(const uint16_t value) 
 {
-	MMR3 = value;
+	// the 11/70 has no bit 3 (CSM enable): software tests it to detect CSM
+	MMR3 = value & 067;
 	update_io_base();
 }
 
