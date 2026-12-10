@@ -89,6 +89,7 @@ extern SdFs SDinstance;
 
 #define DZ11_CFG_FILE "dz11.json"
 #define DISK_CFG_FILE "disks.cfg"
+#define ETH_CFG_FILE  "eth.cfg"
 
 FLASHMEM std::optional<disk_backend *> select_nbd_server(console *const cnsl)
 {
@@ -1469,6 +1470,12 @@ FLASHMEM void start_eth_card(console *const cnsl, const std::vector<std::string>
 	b->add_DEQNA(nullptr);  // disable & remove any existing
 	b->add_DEUNA(nullptr);
 
+	if (parts[1] == "off") {
+		put_configuration_string(ETH_CFG_FILE, "");
+		cnsl->put_string_lf("Network card removed");
+		return;
+	}
+
 	uint8_t mac[6] { };
 	get_deqna_mac(mac);
 	cnsl->put_string_lf(format("MAC address: %02x:%02x:%02x:%02x:%02x:%02x",
@@ -1484,6 +1491,7 @@ FLASHMEM void start_eth_card(console *const cnsl, const std::vector<std::string>
 		if (d->begin()) {
 			b->add_DEUNA(d);
 			cnsl->put_string_lf("DEUNA emulation initialized");
+			put_configuration_string(ETH_CFG_FILE, "deuna;" + parts[1]);
 		}
 		else {
 			delete d;
@@ -1495,12 +1503,44 @@ FLASHMEM void start_eth_card(console *const cnsl, const std::vector<std::string>
 		if (d->begin()) {
 			b->add_DEQNA(d);
 			cnsl->put_string_lf("DEQNA emulation initialized");
+			put_configuration_string(ETH_CFG_FILE, "deqna;" + parts[1]);
 		}
 		else {
 			delete d;
 			cnsl->put_string_lf("DEQNA emulation initialization failed");
 		}
 	}
+}
+
+// the card of the last successful "deuna" or "deqna" command: "card;parameters"
+FLASHMEM bool restore_network_card(bus *const b, console *const cnsl)
+{
+	std::string cfg = get_configuration_string(ETH_CFG_FILE, "");
+	while(cfg.empty() == false && (cfg.back() == '\n' || cfg.back() == '\r'))
+		cfg.pop_back();
+
+	auto parts = split(cfg, ";");
+	if (parts.size() != 2 || (parts[0] != "deuna" && parts[0] != "deqna"))
+		return false;
+
+#if defined(ESP32) || defined(BUILD_FOR_PICO2W) || defined(TEENSY4_1)
+	if (network_configured == false) {
+		start_network(cnsl);
+		network_configured = true;
+	}
+#endif
+
+	cnsl->put_string_lf(format("%s %s", parts[0].c_str(), parts[1].c_str()));
+	start_eth_card(cnsl, parts, b, parts[0] == "deuna");
+
+	return true;
+}
+
+FLASHMEM cmd_rc cmd_loadeth(console *const cnsl, const std::vector<std::string> &, bus *const b, cpu *const, debugger_state *const, kek_event_t *const)
+{
+	if (restore_network_card(b, cnsl) == false)
+		cnsl->put_string_lf("No saved network card");
+	return debugger_continue;
 }
 
 FLASHMEM cmd_rc cmd_deqna(console *const cnsl, const std::vector<std::string> & parts, bus *const b, cpu *const, debugger_state *const, kek_event_t *const)
@@ -1862,8 +1902,9 @@ constexpr const cmd_pair cmd_pairs[] {
 	{ "getmem", "a", "get memory (a=), in octal, one byte", cmd_getmem, cmd_pair::par_yes },
 	{ "toggle", "s t", "set switch (s=, 0...15 (decimal)) of the front panel to state (t=, 0 or 1)", cmd_toggle, cmd_pair::par_yes },
 	{ "pcmon", "x", "track for x cycles what memory addresses were read an instruction from", cmd_pcmon, cmd_pair::par_yes },
-	{ "deuna", "x[,y,z]", "DEUNA/DELUA (XU) emulation, same parameters as deqna", cmd_deuna, cmd_pair::par_yes },
+	{ "deuna", "x[,y,z]", "DEUNA/DELUA (XU) emulation, same parameters as deqna, or \"off\"", cmd_deuna, cmd_pair::par_yes },
 	{ "deqna", "x[,y,z]", "set deqna emulation to use (x): \"linux\" (tap), \"teensy4.1\", \"esp32\" or \"vxlan\" (with host (y) & port (z))", cmd_deqna, cmd_pair::par_yes },
+	{ "loadeth", "", "restore the saved network card (\"deuna off\" forgets it)", cmd_loadeth, cmd_pair::par_no },
 	{ "test", "x", "test the dz11/deqna/panel emulation, -r to continue until ^e is pressed, -d x: sleep x ms between each iteration", cmd_test, cmd_pair::par_yes },
 	{ "mdeqna", "mode", "set DEQNA monitor mode: none, filtered, ll-trace, everything", cmd_mdeqna, cmd_pair::par_yes },
 	{ "cfgdisk", "", "configure disk", cmd_cfgdisk, cmd_pair::par_no },

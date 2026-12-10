@@ -671,9 +671,10 @@ FLASHMEM void setup() {
 
   try {
     restore_disk_configuration(b, cnsl);
+    restore_network_card(b, cnsl);
   }
   catch(...) {
-    cnsl->put_string_lf("Cannot restore the disk configuration");
+    cnsl->put_string_lf("Cannot restore the configuration");
   }
 #endif
 }

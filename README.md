@@ -130,9 +130,11 @@ that contains the wired network interface:
     sudo ip link add vxlan0 type vxlan id 0 remote <ip of the ESP32> dstport 4789
     sudo ip link set vxlan0 master br0 up
 
-At the emulator prompt, before `go` (this is not saved):
+At the emulator prompt, before `go`:
 
     deuna vxlan,<ip of the Linux box>,4789
+
+This is saved as well and restored at power-up. `loadeth` does that by hand, `deuna off` removes the card and forgets it.
 
 
 Raspberry PI PICO2W
@@ -170,11 +172,16 @@ Changes in this fork, on top of upstream commit 11aa556.
 * MMU: MMR3 bit 3 reads as zero, as on a real 11/70.
 * New DEUNA/DELUA (XU) Ethernet emulation, `deuna` command. It behaves as a DELUA and uses the same transports as `deqna`.
 * `cfgdisk` saves the disk setup, which is restored at power-up on the ESP32. New commands `loaddisk` and `forgetdisk`.
+* The `deuna`/`deqna` setting is saved and restored the same way, see `loadeth` and `deuna off`.
 * NBD: no more crash (double free) when the server cannot be reached.
 * VXLAN: full size Ethernet frames are no longer cut off.
 
 Tested: pdp11_os (RL02 and RP06) and RSX-11M-PLUS V4.6 (RP06) boot in the Linux build. pdp11_os from RL02 over NBD has also booted on the ESP32-S3.
-RSX has not been tried on the ESP32. The DEUNA has been tested in the Linux build only: ping from pdp11_os, and DECnet line up in RSX.
+The DEUNA works with ping from pdp11_os, both in the Linux build and on the ESP32-S3; RSX brings its DECnet line up in the
+Linux build. RSX has not been tried on the ESP32.
+
+Known limitation: on the ESP32 over VXLAN, received frames larger than 1464 bytes are lost. They arrive as IP fragments
+and the prebuilt Arduino network stack does not reassemble those (CONFIG_LWIP_IP4_REASSEMBLY is off).
 
 
 more info
