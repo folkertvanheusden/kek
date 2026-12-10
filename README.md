@@ -1,7 +1,7 @@
 KEK
 ---
 
-Kek is a DEC PDP-11 (11/70) emulator capable of running e.g. UNIX-v7 and BSD 2.11.
+Kek is a DEC PDP-11 (11/70) emulator capable of running e.g. UNIX-v7, BSD 2.11 and now RSX-11M-PLUS.
 
 You need to retrieve the git repository with the --recursive switch for the git command:
 
@@ -204,7 +204,7 @@ Changes in this fork, on top of upstream commit 11aa556.
 
 Tested: pdp11_os (RL02 and RP06) and RSX-11M-PLUS V4.6 (RP06) boot in the Linux build. pdp11_os from RL02 over NBD has also booted on the ESP32-S3.
 The DEUNA works with ping from pdp11_os, both in the Linux build and on the ESP32-S3; RSX brings its DECnet line up in the
-Linux build. RSX has not been tried on the ESP32.
+Linux build. RSX also boots from RP06 over NBD on the ESP32-S3 and takes commands; its network has not been tried there.
 
 The `multinet` mode has been tested on the ESP32-S3 with pdp11_os against cppdecnet: DHCP, ping (full size frames too),
 telnet, DECnet loop and an X program over DECnet.
