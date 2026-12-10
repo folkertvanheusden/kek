@@ -71,7 +71,7 @@ uint16_t tty::read_word(const uint16_t addr)
 		if (ch.has_value() == false)
 			vtemp = 0;
 		else {
-			vtemp = ch.value() | (parity(ch.value()) << 7);
+			vtemp = uint8_t(ch.value());  // 8 bit line: no parity bit is added
 			if (c->poll_char())
 				notify = true;
 		}
@@ -122,6 +122,11 @@ void tty::write_word(const uint16_t addr, uint16_t v)
 		if (registers[(PDP11TTY_TPS - PDP11TTY_BASE) / 2] & 64)
 			b->getCpu()->queue_interrupt(4, 064);
 	}
+
+	// DL11: enabling the transmit interrupt while ready raises it at once
+	// (the transmitter of this emulation is always ready)
+	if (addr == PDP11TTY_TPS && (v & 64) && (registers[reg] & 64) == 0)
+		b->getCpu()->queue_interrupt(4, 064);
 
 	DOLOG(log_ss::LS_COMM, "set register %o to %o", addr, v);
 	registers[(addr - PDP11TTY_BASE) / 2] = v;
