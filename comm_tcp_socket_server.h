@@ -3,6 +3,7 @@
 
 #include "gen.h"
 #include <atomic>
+#include <deque>
 #include <mutex>
 #include <thread>
 
@@ -30,6 +31,12 @@ private:
         my_lock          cfd_lock;
 
 	void drop_session(const SOCKET use_fd);
+
+	// input already read from the socket (after the telnet filter); guarded by cfd_lock
+	std::deque<uint8_t> pending;
+	enum { tn_data, tn_cr, tn_iac, tn_option, tn_sb, tn_sb_iac } tn_state { tn_data };
+	void telnet_input(const uint8_t c);
+	void fill_pending(const int timeout);
 	std::thread     *th        { nullptr        };
 
 	void setup_telnet_session();

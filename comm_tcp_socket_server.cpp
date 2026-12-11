@@ -44,7 +44,7 @@
 
 void comm_tcp_socket_server::setup_telnet_session()
 {
-	uint8_t dont_auth[]        = { 0xff, 0xf4, 0x25 };
+	uint8_t dont_auth[]        = { 0xff, 0xfe, 0x25 };  // was ff f4 (IAC IP): clients printed the 0x25 as "%"
 	uint8_t suppress_goahead[] = { 0xff, 0xfb, 0x03 };
 	uint8_t dont_linemode[]    = { 0xff, 0xfe, 0x22 };
 	uint8_t dont_new_env[]     = { 0xff, 0xfe, 0x27 };
@@ -98,23 +98,95 @@ bool comm_tcp_socket_server::is_connected()
 	return cfd != INVALID_SOCKET;
 }
 
-bool comm_tcp_socket_server::has_data()
+// Telnet (RFC 854) on the input side, when setup_telnet is set: the client's answers to our option
+// negotiation (IAC WILL/WONT/DO/DONT x), sub-negotiations (IAC SB ... IAC SE) and other commands are
+// protocol, not keystrokes. Passed on, they reached the PDP-11 as garbage ("}|-": 0xfd 0xfc 0x2d with
+// bit 7 stripped). Enter arrives as CR NUL or CR LF; only the CR is passed on. IAC IAC is a 0xff.
+void comm_tcp_socket_server::telnet_input(const uint8_t c)
 {
-	my_unique_lock lck(&cfd_lock);
+	switch(tn_state) {
+		case tn_cr:
+			tn_state = tn_data;
+			if (c == 0 || c == '\n')
+				break;
+			[[fallthrough]];
+		case tn_data:
+			if (c == 0xff)
+				tn_state = tn_iac;
+			else {
+				pending.push_back(c);
+				if (c == '\r')
+					tn_state = tn_cr;
+			}
+			break;
+		case tn_iac:
+			if (c == 0xff) {         // escaped 0xff
+				pending.push_back(c);
+				tn_state = tn_data;
+			}
+			else if (c >= 251)       // WILL WONT DO DONT: one option byte follows
+				tn_state = tn_option;
+			else if (c == 250)       // SB
+				tn_state = tn_sb;
+			else                     // NOP, AYT, IP, ...: ignored
+				tn_state = tn_data;
+			break;
+		case tn_option:
+			tn_state = tn_data;
+			break;
+		case tn_sb:
+			if (c == 0xff)
+				tn_state = tn_sb_iac;
+			break;
+		case tn_sb_iac:
+			tn_state = c == 240 ? tn_data : tn_sb;  // SE ends it
+			break;
+	}
+}
+
+// Reads what the socket has (waiting up to timeout ms) into "pending", through the telnet filter if enabled.
+// Called with cfd_lock held.
+void comm_tcp_socket_server::fill_pending(const int timeout)
+{
 	if (cfd == INVALID_SOCKET)
-		return false;
+		return;
 
 #if defined(_WIN32)
 	WSAPOLLFD fds[] { { cfd, POLLIN, 0 } };
-	int rc = WSAPoll(fds, 1, 0);
+	int rc = WSAPoll(fds, 1, timeout);
 #else
 	pollfd    fds[] { { cfd, POLLIN, 0 } };
-	int rc = poll(fds, 1, 0);
+	int rc = poll(fds, 1, timeout);
 #endif
-	return rc == 1;
+	if (rc <= 0)
+		return;
+
+	uint8_t buffer[64];
+	int     n = recv(cfd, reinterpret_cast<char *>(buffer), sizeof buffer, 0);
+	if (n <= 0) {
+		DOLOG(log_ss::LS_COMM, "comm_tcp_socket_server: read failed, session ends");
+		closesocket(cfd);
+		cfd = INVALID_SOCKET;
+		return;
+	}
+
+	for(int i=0; i<n; i++) {
+		if (setup_telnet)
+			telnet_input(buffer[i]);
+		else
+			pending.push_back(buffer[i]);
+	}
 }
 
-// A read or write on use_fd failed: end that session, but only if it is still the current one. A new client may
+bool comm_tcp_socket_server::has_data()
+{
+	my_unique_lock lck(&cfd_lock);
+	if (pending.empty())
+		fill_pending(0);
+	return !pending.empty();
+}
+
+// A write on use_fd failed: end that session, but only if it is still the current one. A new client may
 // have taken over in the meantime (operator()()), and closing "cfd" here then dropped the new, working session.
 void comm_tcp_socket_server::drop_session(const SOCKET use_fd)
 {
@@ -127,37 +199,23 @@ void comm_tcp_socket_server::drop_session(const SOCKET use_fd)
 
 uint8_t comm_tcp_socket_server::get_byte()
 {
-	uint8_t c = 0;
-
 	while(!stop_flag) {
-		int use_fd = -1;
 		{
 			my_unique_lock lck(&cfd_lock);
-			use_fd = cfd;
+			if (pending.empty())
+				fill_pending(0);
+			if (!pending.empty()) {
+				uint8_t c = pending.front();
+				pending.pop_front();
+				return c;
+			}
 		}
-
-#if defined(_WIN32)
-		WSAPOLLFD fds[] { { use_fd, POLLIN, 0 } };
-#else
-		pollfd    fds[] { { use_fd, POLLIN, 0 } };
-#endif
-#if defined(_WIN32)
-		int rc = WSAPoll(fds, 1, 100);
-#else
-		int rc = poll(fds, 1, 100);
-#endif
-		if (rc <= 0)
-			continue;
-
-		if (recv(use_fd, reinterpret_cast<char *>(&c), 1, 0) <= 0) {
-			DOLOG(log_ss::LS_COMM, "comm_tcp_socket_server::get_byte: failed");
-			drop_session(use_fd);
-			continue;  // no byte was read: wait for the next session instead of returning a 0
-		}
-		break;
+		// nothing yet (or only telnet protocol): wait without holding the lock, so send_data() and a
+		// takeover are not blocked
+		myusleep(10000);
 	}
 
-	return c;
+	return 0;
 }
 
 void comm_tcp_socket_server::send_data(const uint8_t *const in, const size_t n)
@@ -259,6 +317,8 @@ void comm_tcp_socket_server::operator()()
 			my_unique_lock lck(&cfd_lock);
 			old = cfd;
 			cfd = temp;
+			pending.clear();  // input and telnet state belong to the session
+			tn_state = tn_data;
 		}
 		if (old != INVALID_SOCKET) {
 			closesocket(old);

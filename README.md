@@ -205,6 +205,9 @@ Changes in this fork, on top of upstream commit 11aa556.
 * TCP console/DZ-11 server: a new client taking over no longer risks dropping itself (the old session's failed
   read could close the new socket), poll() errors no longer end the session, and a client that disappears cannot
   raise SIGPIPE (MSG_NOSIGNAL; SIGPIPE ignored on POSIX).
+* Telnet console/DZ-11 sessions: the client's option negotiation is no longer passed to the PDP-11 as input (it
+  showed up as "}|-" and "not found" errors in the shell), Enter's CR NUL / CR LF becomes one CR, and the wrong
+  IAC IP sent on connect (displayed as "%") is now IAC DONT.
 
 2026-12-10
 
