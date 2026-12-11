@@ -2092,8 +2092,11 @@ bool emulation_do(console *const cnsl, bus *const b, cpu *const c, debugger_stat
 		!state->trap_trace_trigger.has_value() && c->list_breakpoints().empty();
 
 	if (state->turbo || plain) {
-		while(load_relaxed_p(stop_event) == EVENT_NONE)
-			c->step();
+		// run_until() rather than step() per instruction: step()'s try block made every call save
+		// and restore all callee-saved registers, ~20 % of the run time (see cpu::run_until()).
+		// This is the path every "go" without breakpoints/tracing takes, and the only one on the
+		// ESP32, which always runs through the debugger.
+		c->run_until(stop_event);
 	}
 	else {
 		uint64_t total_wait_duration = 0;

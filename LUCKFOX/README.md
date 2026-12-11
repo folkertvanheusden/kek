@@ -8,15 +8,16 @@ and the Ubuntu image, with nothing to install on the board.
 Build (on an x86-64 Linux PC, needs curl, make, cmake, pkg-config):
 
     cd LUCKFOX
-    ./build.sh
+    KEK_TURBO=1 KEK_OPT=-O3 ./build.sh
 
 The first run downloads a Bootlin armv7 musl toolchain and builds static ncurses (wide) and jansson in
-`LUCKFOX/work/`. The result is `LUCKFOX/out/kek`.
+`LUCKFOX/work/`. The result is `LUCKFOX/out/kek-turbo-O3`, the fastest build (without the switches: `out/kek`, see
+Build variants).
 
-Copy it to the board (to `/userdata/kek`), over adb or over the network:
+Copy it to the board (to `/userdata/kek`, as `kek`), over adb or over the network:
 
-    ./deploy.sh
-    LUCKFOX_HOST=<board ip> ./deploy.sh
+    KEK_BIN=out/kek-turbo-O3 ./deploy.sh
+    KEK_BIN=out/kek-turbo-O3 LUCKFOX_HOST=<board ip> ./deploy.sh
 
 adb needs a udev rule for the Rockchip USB id on the PC once:
 
@@ -58,7 +59,7 @@ plenty for a 4 MB PDP-11/70.
 Files:
 * `toolchain-luckfox.cmake`: CMake toolchain file (Cortex-A7, NEON/VFPv4, hard float, static).
 * `build.sh`: fetches the toolchain, builds the libraries and kek.
-* `deploy.sh`: copies kek to the board.
+* `deploy.sh`: copies kek to the board (`KEK_BIN` picks the build).
 * `pgo-train.sh`: profile-guided build (trains on the board, see Build variants).
 
 Network
@@ -66,15 +67,27 @@ Network
 
 The PDP-11 gets a DEUNA whose DEC traffic (DECnet, MOP, LAT) is tunneled over VXLAN to a cppdecnet node or a Linux
 bridge, while everything else (IP, ARP) goes straight onto the board's wired network with the PDP-11's own MAC
-address, the same split as on the ESP32 (which uses its Wi-Fi for IP). Start kek with `-d -f net.cmds`, where
-net.cmds holds:
+address, the same split as on the ESP32 (which uses its Wi-Fi for IP). The DEUNA is set up with a debugger
+command, so kek starts with `-d` and a command file, `/userdata/kek/net.cmds`:
 
     deuna vxlan,<VXLAN server>,4789,1,eth0
     go
 
-The last field is the interface for the non-DEC traffic; without it everything goes into the tunnel. The board's
-address must be in the VXLAN server's `--allow` list. In pdp11_os, `modload /lib/xu.mod && dnetd && netd`, then
-`ifconfig eth0 dhcp`; with `AUTO` in `/etc/decnet` dnetd gets its DECnet address from the cppdecnet node.
+and
+
+    cd /userdata/kek
+    setsid nohup ./kek -S 512 -c 2323 -r pdp11os.rl02 -R rl02 -b rl02 -d -f net.cmds > kek.out 2>&1 < /dev/null &
+
+The fields are the VXLAN server, its UDP port, the VNI (the same on both sides) and the interface for the non-DEC
+traffic; without the last one everything goes into the tunnel. The board's address must be in the VXLAN server's
+`--allow` list (cppdecnet: `circuit ... Ethernet vxlan:4789:1 --allow ...`). Running under the debugger costs
+nothing: `go` runs at full speed (see Performance), and Ctrl+E on the console gives the debugger prompt (`go`
+continues).
+
+In pdp11_os (as root): `modload /lib/xu.mod && dnetd && netd`, then `ifconfig eth0 dhcp`, and `telnetd`/`httpd` as
+wanted. With `AUTO` in `/etc/decnet`, dnetd gets its DECnet address from the cppdecnet node (MOP AUTOCONFIG); with a
+fixed address it only uses routers in its own area. The PDP-11 is then reachable over IP from the LAN and from the
+board itself, and over DECnet through the tunnel.
 
 This uses a raw packet socket on eth0 in promiscuous mode, because the board's kernel has no TUN/TAP (for `-I linux`),
 veth, bridge or macvlan; kek runs as root on the board. The board itself reaches the PDP-11 too, which a packet socket
@@ -90,6 +103,8 @@ alone does not give (frames sent on it never reach the host's own IP stack, and 
   PDP-11's IP and MAC address in the board's neighbour table over netlink (as `ip neigh replace` would). The entry
   ages out normally; the board's next ARP request reaches the PDP-11 and the entry is set again.
 
+Build variants
+--------------
 
 `build.sh` takes optional switches; each variant builds in its own directory and ends up as `out/kek<suffix>`:
 
@@ -135,7 +150,7 @@ The port
 * **`-Wno-psabi`.** Only silences GCC's notes about an ABI change in GCC 7.1, which do not matter for a static binary.
 * **`-S 512` in all examples.** The Linux build defaults to 248 KB of PDP-11 memory; pdp11_os then hangs right after
   "root:" (36 KB free). The ESP32 builds use 4 MB.
-* **Console over `-c <port>` and `adb forward`.** The board is usually only connected by USB (eth0 unplugged, no WiFi
+* **Console over `-c <port>` and `adb forward`.** When the board is only connected by USB (eth0 unplugged, no WiFi
   on the Pico Plus). kek run in an interactive `adb shell` showed no output, and the RNDIS address did not answer on the
   test PC, so the TCP console tunnelled through adb is the dependable way in.
 * **Stop kek with `kill -9` before starting a new one.** A SIGTERM'd kek sometimes stays alive and keeps the console
@@ -160,8 +175,8 @@ Performance
 
 Measured with the benchmark from https://vanheusden.com/emulation/PDP-11/benchmark/ (loop count in 10 seconds,
 higher is better; % is relative to the real PDP-11/70 listed there), on a Luckfox Pico Plus (one Cortex-A7 at
-1.1 GHz). Test 1 is "without MMU", test 2 "with MMU". Each row includes the ones above it, except that the rows
-after the PGO one are built without PGO (it stopped paying, see Build variants).
+1.1 GHz). Test 1 is "without MMU", test 2 "with MMU", both run directly (`-b rl02`, no `-d`). Each row includes the
+ones above it, except that the rows after the PGO one are built without PGO (it stopped paying, see Build variants).
 
 | step                                                     | without MMU     | with MMU        |
 |----------------------------------------------------------|-----------------|-----------------|
@@ -181,13 +196,24 @@ after the PGO one are built without PGO (it stopped paying, see Build variants).
 | mmu::add_to_MMR1() inline                                | 0x2cab8 (377 %) | 0x12923 (316 %) |
 | one precomputed RAM limit in the bus fast path           | 0x2f788 (401 %) | 0x138a4 (332 %) |
 
+Started with `-d` (debugger, `go`), the same build ran at 0x257f6 / 0x0fc34 (317 % / 268 %) until `go` also used
+run_until(); now it matches the direct run.
+
 How: the profiler above, run on the board during both tests (~64000 samples each), then the hottest functions and
 source lines examined and, where needed, the disassembly. Each change was measured on its own; run-to-run noise was
-about 0.5 %. The changes are generic C++ and apply to every target, but the numbers are from the Luckfox only.
+about 0.5 %. The source changes are generic C++ and apply to every target (the ESP32 compiles the same cpu.cpp,
+bus.h and mmu.h), but the numbers are from the Luckfox only; on the ESP32 they are not measured yet. There, note
+that run_until() adds a second copy of the instruction loop (next to step()'s) to the limited IRAM.
 
-What was changed, and why, in order of effect (the four newest are measured against the Thumb-2 build without
-PGO, 0x2573a / 0x100d4 in the same session):
+What was changed, and why, in order of effect (the register, branch, MMR1 and RAM-limit changes are measured
+against the Thumb-2 build without PGO, 0x2573a / 0x100d4 in the same session):
 
+* **The debugger's `go` uses run_until() too (+26 % / +24 % when started with `-d`).** *Why:* run_until() was only
+  used by main.cpp's direct run; with `-d` (as in the network setup, `-d -f net.cmds`) emulation_do() still called
+  step() per instruction, 153600 / 64600 against 194400 / 80000 direct. The ESP32 always runs through the debugger,
+  so there it never had run_until() at all. *What:* emulation_do()'s plain loop (no breakpoints, tracing, single step
+  or PC monitor; or turbo) calls c->run_until(stop_event); the slow loop with those checks is unchanged. Ctrl+E,
+  debugger commands and `go` work as before; `-d` runs are now as fast as direct ones.
 * **Branches by table, group 0 straight to its decoder (+7.8 % / +6.1 %).** *Why:* the benchmark's inner loop is
   MOV, DEC, BNE, sixteen times per pass. MOV was already decoded in the run loop, but BNE went through
   double_operand_instructions() and then single_operand_instructions() (which both reject it, after paying for their
@@ -212,7 +238,8 @@ PGO, 0x2573a / 0x100d4 in the same session):
   smaller fast path also changed what GCC inlines around it.
 * **mmu::add_to_MMR1() inline (+3.5 % / +2.7 %).** It records every auto-increment/decrement for MMR1 and was a call
   for each (Rn)+, -(Rn), @(Rn)+ and @-(Rn) operand; it is now inline in mmu.h.
-* **Profile-guided optimisation (+14 % / +6 % over the Thumb-2 build).** *Why:* the profile shows the time spread
+* **Profile-guided optimisation (+14 % / +6 % over the Thumb-2 build at the time; no longer pays since the register,
+  branch and RAM-limit changes, see Build variants).** *Why:* the profile shows the time spread
   over a few large functions (the run loop, getGAM_memory(), the operand decoders) full of branches whose likely
   direction GCC cannot know: which addressing mode, which opcode group, RAM or I/O page. Hand-tuning that (inlining
   more) made things slower (see "Tried and dropped"). With a profile, GCC lays out the common path as straight-line
@@ -242,7 +269,8 @@ PGO, 0x2573a / 0x100d4 in the same session):
   profile showed ~8 % of all time on step()'s first and last line, more than most instructions take. *What:* step() is
   split into step_interrupts() and step_instruction() (both always_inline); run_until() runs them in a loop inside one
   try. A trap leaves the try, is handled exactly as in step(), and the loop goes back in. step() itself is unchanged and
-  still used by the debugger and the tests. One difference: an exception from the interrupt check is caught instead of
+  still used for single-stepping, the debugger's slow loop (breakpoints, tracing) and the tests; the debugger's
+  plain `go` uses run_until() as well (see above). One difference: an exception from the interrupt check is caught instead of
   ending the emulation thread.
 * **Inline MMU-off translation (+9 % / +4 %).** *Why:* mmu::calculate_physical_address() was an out-of-line call for
   every memory access, even with relocation off, where the answer is simply the virtual address: ~10 % of the time in

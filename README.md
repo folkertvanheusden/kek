@@ -183,15 +183,25 @@ static binary from an x86-64 PC:
 
     cd LUCKFOX
     KEK_TURBO=1 KEK_OPT=-O3 ./build.sh
-    ./deploy.sh
+    KEK_BIN=out/kek-turbo-O3 ./deploy.sh
 
-See LUCKFOX/README.md for running it and for the profiler.
+See LUCKFOX/README.md for running it, networking (DECnet over VXLAN, IP on the board's Ethernet) and the profiler.
 
 
 Changelog
 ---------
 
 Changes in this fork, on top of upstream commit 11aa556.
+
+2026-12-11
+
+* New target: Luckfox Pico (LUCKFOX/), static musl cross build, deploy script, sampling profiler, optional
+  profile-guided build.
+* Performance: 2.7 / 2.4 times as fast on the Luckfox benchmark (401 % / 332 % of a real PDP-11/70 without/with MMU),
+  see Performance below; the debugger's `go` now runs as fast as a direct run.
+* Linux networking: `deuna vxlan,host,port,id,eth0` (also `-I vxlan,...,eth0`) sends DEC traffic through the VXLAN
+  tunnel and IP/ARP straight onto a wired interface, as the ESP32 does with Wi-Fi; the host itself can reach the
+  emulated machine too, without TUN/TAP.
 
 2026-12-10
 
@@ -242,7 +252,8 @@ Profiled on a Luckfox Pico Plus (Cortex-A7). Against the upstream build flags, t
 401 % of a real PDP-11/70 without MMU and from 139 % to 332 % with MMU (2.7 / 2.4 times as fast), with the source
 changes below, TURBO -O3 and the Luckfox build's Thumb-2. The source changes are generic and apply to all targets:
 
-* cpu::run_until(): the run loop no longer calls step() (with its try block) for every instruction.
+* cpu::run_until(): the run loop no longer calls step() (with its try block) for every instruction, both in the
+  direct run and in the debugger's `go` (which is how the ESP32 always runs).
 * MOV, the most frequent instruction, is decoded directly in the run loop instead of in double_operand_instructions().
 * Conditional branches are decided in the run loop with a table (a mask over N Z V C per branch); single-operand
   instructions go straight to their decoder.
