@@ -423,9 +423,9 @@ HOTCODE void mmu::verify_page_length(const uint16_t virt_addr, const ppi_t page_
 	}
 }
 
-HOTCODE std::pair<uint32_t, int> mmu::calculate_physical_address(const int run_mode, const uint16_t a, const bool is_write, const d_i_space_t space)
+HOTCODE std::pair<uint32_t, int> mmu::calculate_physical_address_mapped(const int run_mode, const uint16_t a, const bool is_write, const d_i_space_t space)
 {
-	if (is_enabled() || (is_write && (getMMR0() & (1 << 8 /* maintenance check */)))) {
+	{
 		uint16_t p_offset   = a & 8191;  // page offset
 		uint8_t  apf        = a >> 13;  // active page field
 		ppi_t    page_index = calc_par_pdr_index(run_mode, space, apf);

@@ -109,7 +109,13 @@ public:
 
 	memory_addresses_t            calculate_physical_address(const int run_mode, const uint16_t a) const;
 	std::pair<trap_action_t, int> get_trap_action(const int page_index, const bool is_write);
-	std::pair<uint32_t, int>      calculate_physical_address(const int run_mode, const uint16_t a, const bool is_write, const d_i_space_t space);
+	std::pair<uint32_t, int>      calculate_physical_address_mapped(const int run_mode, const uint16_t a, const bool is_write, const d_i_space_t space);
+	// inline so that the common "MMU off" case costs only a test of MMR0
+	std::pair<uint32_t, int>      calculate_physical_address(const int run_mode, const uint16_t a, const bool is_write, const d_i_space_t space) {
+		if (is_enabled() || (is_write && (MMR0 & (1 << 8 /* maintenance check */)))) [[unlikely]]
+			return calculate_physical_address_mapped(run_mode, a, is_write, space);
+		return { a, a >> 13 };
+	}
 
 	inline uint16_t getMMR0()  const { return  MMR0; }
 	inline uint16_t getMMR1()  const { return  MMR1; }

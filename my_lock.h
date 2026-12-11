@@ -7,6 +7,7 @@
 #include <semphr.h>
 #else
 #include <condition_variable>
+#include <atomic>
 #include <mutex>
 #endif
 #include <optional>
@@ -56,6 +57,9 @@ private:
 	std::deque<T>             q;
         std::condition_variable   cv;
         mutable std::mutex        l;
+	// mirrors q.size() (updated under l) so is_empty() needs no lock: it is polled
+	// for every read of the console receiver status register
+	std::atomic<size_t>       n { 0 };
 #endif
 
 public:
@@ -72,6 +76,7 @@ public:
 #else
 		std::unique_lock<std::mutex> lck(l);
 		q.push_back(std::move(value));
+		n.store(q.size(), std::memory_order_release);
 		lck.unlock();
 		cv.notify_one();
 #endif
@@ -90,6 +95,7 @@ public:
 		if (q.empty() == false || cv.wait_for(lck, timeout_ms * 1ms, [this] { return q.empty() == false; }) == true) {
 			auto v = std::move(q.front());
 			q.pop_front();
+			n.store(q.size(), std::memory_order_release);
 			return v;
 		}
 		return { };
@@ -100,8 +106,7 @@ public:
 #if defined(FREERTOS)
 		return uxQueueMessagesWaiting(q) == 0;
 #else
-		std::unique_lock<std::mutex> lck(l);
-		return q.empty();
+		return n.load(std::memory_order_acquire) == 0;
 #endif
 	}
 
@@ -111,6 +116,7 @@ public:
 #else
 		std::unique_lock<std::mutex> lck(l);
 		q.clear();
+		n.store(0, std::memory_order_release);
 #endif
 	}
 

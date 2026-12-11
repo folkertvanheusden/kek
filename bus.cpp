@@ -589,14 +589,14 @@ HOTCODE void bus::verify_pointer_bounds(const uint32_t m_offset, const int page_
 
 HOTCODE uint16_t bus::read(const uint16_t addr_in, const word_mode_t word_mode, const int run_mode, const d_i_space_t space_in)
 {
-	auto     space    = mmu_->get_use_data_space(run_mode) ? space_in : i_space;
+	auto     space    = space_in != i_space && mmu_->get_use_data_space(run_mode) ? space_in : i_space;
 	const auto [ m_offset, page_index ] = mmu_->calculate_physical_address(run_mode, addr_in, false, space);
 
 	uint32_t io_base  = mmu_->get_io_base();
 	bool     is_io    = m_offset >= io_base;
 	int      apf      = addr_in >> 13;
 
-	if (is_io) {
+	if (is_io) [[unlikely]] {
 		uint16_t a = m_offset - io_base + 0160000;  // TODO
 		return read_IO(a, word_mode, run_mode, space, apf, page_index);
 	}
@@ -882,13 +882,13 @@ bool bus::write_IO(const uint16_t a, const word_mode_t word_mode, const int page
 HOTCODE bool bus::write(const uint16_t addr_in, const word_mode_t word_mode, const uint16_t value, const int run_mode, const d_i_space_t space_in)
 {
 	const uint8_t apf        = addr_in >> 13; // active page field
-	auto          space      = mmu_->get_use_data_space(run_mode) ? space_in : i_space;
+	auto          space      = space_in != i_space && mmu_->get_use_data_space(run_mode) ? space_in : i_space;
 	const auto [ m_offset, page_index ] = mmu_->calculate_physical_address(run_mode, addr_in, true, space);
 
 	uint32_t      io_base    = mmu_->get_io_base();
 	bool          is_io      = m_offset >= io_base;
 
-	if (is_io) {
+	if (is_io) [[unlikely]] {
 		uint16_t a = m_offset - io_base + 0160000;  // TODO
 		return write_IO(a, word_mode, apf, value);
 	}
@@ -961,10 +961,6 @@ uint16_t bus::read_physical_byte(const uint32_t a)
 	return value;
 }
 
-HOTCODE uint16_t bus::read_word(const uint16_t a, const d_i_space_t s)
-{
-	return read(a, wm_word, c->getPSW_runmode(), s);
-}
 
 std::optional<uint16_t> bus::peek_word(const int run_mode, const uint16_t a)
 {
@@ -980,10 +976,6 @@ std::optional<uint16_t> bus::peek_word(const int run_mode, const uint16_t a)
 	return m->read_word(meta.physical_instruction);
 }
 
-HOTCODE void bus::write_word(const uint16_t a, const uint16_t value, const d_i_space_t s)
-{
-	write(a, wm_word, value, c->getPSW_runmode(), s);
-}
 
 // TODO check for odd address
 uint16_t bus::read_unibus_word(const uint32_t a) const
