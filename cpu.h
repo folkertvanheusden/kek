@@ -90,6 +90,10 @@ private:
 	gam_rc_t getGAM(const uint8_t mode, const uint8_t reg, const word_mode_t word_mode, const bool read_value = true);
 	gam_rc_t getGAMAddress(const uint8_t mode, const int reg, const word_mode_t word_mode);
 	bool     putGAM(const gam_rc_t & g, const uint16_t value); // returns false when flag registers should not be updated
+	// out-of-line halves of getGAM()/putGAM() for the memory addressing modes, see cpu.cpp
+	gam_rc_t getGAM_memory(const uint8_t mode, const uint8_t reg, const word_mode_t word_mode, const bool read_value);
+	bool     putGAM_memory(const gam_rc_t & g, const uint16_t value);
+	void     instr_mov(const uint16_t instr);  // MOV/MOVB, also called directly by step_instruction()
 
 	std::optional<bool> conditional_branch_instructions_evaluate(const uint16_t instr) const;
 	bool double_operand_instructions(const uint16_t instr);

@@ -430,7 +430,26 @@ HOTCODE void cpu::add_to_MMR1(const int reg, const int delta)
 }
 
 // GAM = general addressing modes
-HOTCODE gam_rc_t cpu::getGAM(const uint8_t mode, const uint8_t reg, const word_mode_t word_mode, const bool read_value)
+//
+// getGAM()/putGAM() run for nearly every operand of every instruction. Register mode (mode 0,
+// "Rn") is the most frequent operand and only reads or writes a register, but as a call it paid
+// the full prologue/epilogue of the large getGAM() switch: on a Cortex-A7 the entry and exit of
+// getGAM/putGAM were among the hottest lines. So register mode is handled inline here and only
+// the memory modes 1-7 call out. Only cpu.cpp uses getGAM()/putGAM(), hence inline in this file.
+HOTCODE __attribute__((always_inline)) inline gam_rc_t cpu::getGAM(const uint8_t mode, const uint8_t reg, const word_mode_t word_mode, const bool read_value)
+{
+	if (mode == 0) [[likely]] {
+		gam_rc_t g { word_mode, reg == 7 ? i_space : d_space, false, 0, { } };
+		g.reg   = reg;
+		g.value = get_register(reg) & word_mode_mask[word_mode];
+		return g;
+	}
+
+	return getGAM_memory(mode, reg, word_mode, read_value);
+}
+
+// all addressing modes (mode 0 included), the out-of-line part of getGAM()
+HOTCODE gam_rc_t cpu::getGAM_memory(const uint8_t mode, const uint8_t reg, const word_mode_t word_mode, const bool read_value)
 {
 	d_i_space_t isR7_space = reg == 7 ? i_space : d_space;
 	gam_rc_t    g { word_mode, isR7_space, !!mode, 0, { } };
@@ -503,23 +522,54 @@ HOTCODE gam_rc_t cpu::getGAM(const uint8_t mode, const uint8_t reg, const word_m
 	return g;
 }
 
-HOTCODE bool cpu::putGAM(const gam_rc_t & g, const uint16_t value)
+// register mode inline, memory out of line: see getGAM()
+HOTCODE __attribute__((always_inline)) inline bool cpu::putGAM(const gam_rc_t & g, const uint16_t value)
 {
 	assert(value < 256 || g.word_mode == wm_word);
 
-	if (g.is_addr) {
-		auto rc = b->write(g.addr, g.word_mode, value, getPSW_runmode(), g.space);
-		return rc == false;
-	}
+	if (g.is_addr)
+		return putGAM_memory(g, value);
 
 	set_register(g.reg, value);
 
 	return true;
 }
 
+HOTCODE bool cpu::putGAM_memory(const gam_rc_t & g, const uint16_t value)
+{
+	auto rc = b->write(g.addr, g.word_mode, value, getPSW_runmode(), g.space);
+	return rc == false;
+}
+
 HOTCODE gam_rc_t cpu::getGAMAddress(const uint8_t mode, const int reg, const word_mode_t word_mode)
 {
 	return getGAM(mode, reg, word_mode, false);
+}
+
+// MOV/MOVB. MOV is the most frequent PDP-11 instruction, so step_instruction() calls this
+// directly instead of going through double_operand_instructions(), whose prologue (it is a big
+// function with a big switch) cost more than the move itself.
+HOTCODE __attribute__((always_inline)) inline void cpu::instr_mov(const uint16_t instr)
+{
+	const word_mode_t word_mode = instr & 0x8000 ? wm_byte : wm_word;
+	const uint8_t     src_mode  = (instr >> 9) & 7;
+	const uint8_t     src_reg   = (instr >> 6) & 7;
+	const uint8_t     dst_mode  = (instr >> 3) & 7;
+	const uint8_t     dst_reg   = instr & 7;
+
+	gam_rc_t g_src     = getGAM(src_mode, src_reg, word_mode);
+	bool     set_flags = true;
+
+	if (word_mode == wm_byte && dst_mode == 0) {
+		set_register(dst_reg, int8_t(g_src.value));  // int8_t: sign extension
+	}
+	else {
+		auto g_dst = getGAM(dst_mode, dst_reg, word_mode, false);  // = getGAMAddress()
+		set_flags = putGAM(g_dst, g_src.value);
+	}
+
+	if (set_flags)
+		setPSW_flags_nzv(g_src.value, word_mode);
 }
 
 HOTCODE bool cpu::double_operand_instructions(const uint16_t instr)
@@ -539,23 +589,9 @@ HOTCODE bool cpu::double_operand_instructions(const uint16_t instr)
 		case 0b000:
 			return single_operand_instructions(instr);
 
-		case 0b001: { // MOV/MOVB Move Word/Byte
-				    gam_rc_t g_src     = getGAM(src_mode, src_reg, word_mode);
-				    bool     set_flags = true;
-
-				    if (word_mode == wm_byte && dst_mode == 0) {
-					    set_register(dst_reg, int8_t(g_src.value));  // int8_t: sign extension
-				    }
-				    else {
-					    auto g_dst = getGAMAddress(dst_mode, dst_reg, word_mode);
-					    set_flags = putGAM(g_dst, g_src.value);
-				    }
-
-				    if (set_flags)
-					    setPSW_flags_nzv(g_src.value, word_mode);
-
-				    return true;
-			    }
+		case 0b001: // MOV/MOVB Move Word/Byte
+			instr_mov(instr);
+			return true;
 
 		case 0b010: { // CMP/CMPB Compare Word/Byte
 				    gam_rc_t g_src = getGAM(src_mode, src_reg, word_mode);
@@ -2767,6 +2803,11 @@ HOTCODE __attribute__((always_inline)) inline bool cpu::step_instruction()
 
 	if ((instr & 0170000) == 0170000) {
 		floating_point_instruction(instr);
+		return true;
+	}
+
+	if ((instr & 070000) == 010000) {  // MOV/MOVB: see instr_mov()
+		instr_mov(instr);
 		return true;
 	}
 

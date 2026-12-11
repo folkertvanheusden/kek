@@ -49,6 +49,9 @@ and on the PC:
 
 Running kek directly in an interactive `adb shell` showed no output in testing; use the above or ssh.
 
+With the board on Ethernet (it gets its address by DHCP; ssh root@<board>), the console port and the DZ-11 ports can be
+reached directly: `telnet <board> 2323`, and disks can come from an NBD server on the LAN (`-N host:port`).
+
 The DZ-11 terminals are on TCP ports 1100 and up (`telnet <board> 1100`). The Pico Plus has 64 MB RAM,
 plenty for a 4 MB PDP-11/70.
 
@@ -129,6 +132,8 @@ higher is better; % is relative to the real PDP-11/70 listed there), on a Luckfo
 | inline read_word/write_word, MMR3 only for D-space       | 0x16b80 (192 %) | 0x0a226 (172 %) |
 | console terminal first in read_IO, inline RAM read/write | 0x186b0 (206 %) | 0x0acff (184 %) |
 | cpu::run_until() instead of step() per instruction       | 0x1b80a (232 %) | 0x0bf65 (203 %) |
+| register-mode operands inline in getGAM()/putGAM()       | 0x1b9ff (233 %) | 0x0c1d3 (206 %) |
+| MOV decoded directly in the run loop                     | 0x233b5 (298 %) | 0x0ed3a (252 %) |
 
 How: the profiler above, run on the board during both tests (~64000 samples each), then the hottest functions and
 source lines examined and, where needed, the disassembly. Each change was measured on its own; run-to-run noise was
@@ -136,6 +141,14 @@ about 0.5 %. The changes are generic C++ and apply to every target, but the numb
 
 What was changed, and why, in order of effect:
 
+* **MOV decoded directly in the run loop (+28 % / +23 %).** *Why:* after run_until(), the largest single cost was
+  the entry of double_operand_instructions() (6 % on its first line): a big function with a big switch, so every call
+  saves many registers and sets up a large frame, and every two-operand instruction pays that. MOV is the most
+  frequent PDP-11 instruction (and frequent in the benchmark loop). *What:* the MOV/MOVB case moved into instr_mov()
+  (always_inline); step_instruction() calls it straight away for opcodes x1xxxx, double_operand_instructions() calls
+  it for the same case, so there is one copy of the semantics. With it, double_operand_instructions() went from 17.5 %
+  to 10.7 % of the time. Measured in alternating runs (spread < 0.5 %); the UNIX V7 session output is identical and
+  pdp11_os boots.
 * **cpu::run_until() (+13 % / +11 %).** *Why:* the emulation thread called cpu::step() once per instruction, and
   step() contains a try block, so every call pushed and popped all callee-saved registers and set up a frame: the
   profile showed ~8 % of all time on step()'s first and last line, more than most instructions take. *What:* step() is
@@ -162,6 +175,9 @@ What was changed, and why, in order of effect:
   request eventually. It now lives in run_until().
 * **TURBO and -O3 (+9 % / +13 %).** *Why:* every DOLOG() call still tests the log mask at run time, and -O2 is the
   RelWithDebInfo default. *What:* build switches only (`KEK_TURBO=1 KEK_OPT=-O3`); TURBO means no -l/-L logging.
+* **Register-mode operands inline (+1 %).** getGAM()/putGAM() handle mode 0 (Rn) inline and call
+  getGAM_memory()/putGAM_memory() for the memory modes. Small on its own, but it is what keeps the inlined MOV path
+  free of calls for register operands.
 * **Lock-free my_threadsafe_queue::is_empty().** *Why:* the profile showed poll_char() taking the queue mutex on every
   read of the console receiver status. *What:* an atomic copy of the queue size, written under the lock. No measurable
   effect in the benchmark (that polling turned out to be cheap); kept because it costs nothing.
@@ -171,13 +187,21 @@ Tried and dropped:
 * **Polling the DZ11/DC11 lines every 100 ms instead of 10 ms when none is connected.** It was consistently ~4 %
   *slower* in alternating runs, presumably the cpufreq governor (`ondemand`) or the scheduler reacting to fewer
   wake-ups; not investigated further.
+* **CMP and ADD/SUB decoded directly as well**, like MOV: 0x1ea94 / 0x0cfee, i.e. 13 % *slower* than MOV alone.
+  Each one made the run loop body bigger; on this core the extra code (most likely register spills in the loop and
+  instruction cache pressure) costs more than the saved function entries. Only MOV pays off.
+* **The whole of double_operand_instructions() always_inline in the run loop**: 0x217af / 0x0e320, 5 % slower than
+  MOV alone, for the same reason.
+* **Branches decoded directly** (they pass through double_operand_instructions() and single_operand_instructions()
+  first, which both reject them): no measurable effect on the benchmark, which has few branches; not kept without a
+  measured gain.
 * **NEON.** The emulator executes one dependent PDP-11 instruction at a time; there is no data parallelism to use.
   The compiler is already allowed to use NEON where it can (`-mfpu=neon-vfpv4`).
 
 Checked: pdp11_os boots to login; a UNIX V7 session from work/werkend-mu (boot, `ls -l /bin | wc`, `tr`, compiling
 and running a small C program, `sum /unix`) gives the same output with and without the run_until()/inline changes.
 
-Where the time goes now: instruction decode and operand handling (step_instruction(), getGAM(), putGAM(), the
-*_operand_instructions() handlers) ~70 %, the inlined memory accesses ~9 %. The next step would be a different
-decoder, e.g. a table of handlers indexed by opcode instead of a chain of handlers that each decode the instruction
-again.
+Where the time goes now: the run loop with the inlined MOV and memory paths ~36 %, getGAM_memory() (memory
+addressing modes) ~15 %, bus::read ~12 %, single_operand_instructions() ~12 %, double_operand_instructions() ~11 %.
+As the CMP/ADD experiment shows, simply inlining more is not the way on a Cortex-A7; a smaller, table-driven decoder
+would be the next thing to try.

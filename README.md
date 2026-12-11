@@ -238,11 +238,12 @@ and the prebuilt Arduino network stack does not reassemble those (CONFIG_LWIP_IP
 Performance
 -----------
 
-Profiled on a Luckfox Pico Plus (Cortex-A7): the emulator is now about 1.5 times as fast as with the upstream build
-flags (benchmark: 151 % -> 232 % of a real PDP-11/70 without MMU, 139 % -> 203 % with MMU). The changes are generic and
-apply to all targets:
+Profiled on a Luckfox Pico Plus (Cortex-A7): the emulator is now 1.8 to 2 times as fast as with the upstream build
+flags (benchmark: 151 % -> 298 % of a real PDP-11/70 without MMU, 139 % -> 252 % with MMU). The changes are generic
+and apply to all targets:
 
 * cpu::run_until(): the run loop no longer calls step() (with its try block) for every instruction.
+* MOV, the most frequent instruction, is decoded directly in the run loop instead of in double_operand_instructions().
 * The MMU-off address translation and aligned RAM reads/writes are inline; the rare cases stay out of line.
 * bus::read_IO() checks the console terminal first, as software polls its status register constantly.
 * The stop event is read with a relaxed load: the default one put two memory barriers around every instruction on ARM.
