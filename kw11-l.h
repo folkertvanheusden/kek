@@ -38,6 +38,12 @@ private:
 	uint64_t           prev_instructions_executed { 0 };
 	uint64_t           max_instructions_count { 0 };
 	uint64_t           last_instructions_count { 0 };
+	uint64_t           ticks_dropped { 0       };
+
+	// ticks not yet taken by the CPU. the interrupt queue holds one 0100 at most, so when the CPU stalls
+	// (e.g. disk I/O over NBD) longer than one tick, the others are counted here and handed over one by
+	// one after it, instead of being lost and making the OS clock run slow
+	aint               pending_ticks { 0       };
 
 	abool              stop_flag  { false   };
 
@@ -64,6 +70,8 @@ public:
 
 	void     begin(console *const cnsl);
 	void     tick();
+	// called by the CPU when it takes the clock interrupt; true when more ticks are owed
+	bool     tick_taken();
 #if !defined(TEENSY4_1)
 	void     operator()();
 #endif

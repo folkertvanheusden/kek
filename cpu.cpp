@@ -10,6 +10,7 @@
 #include "breakpoint.h"
 #include "bus.h"
 #include "cpu.h"
+#include "kw11-l.h"
 #include "log.h"
 #include "utils.h"
 
@@ -288,6 +289,9 @@ bool cpu::check_pending_interrupts() const
 {
 	uint8_t start_level = getPSW_spl() + 1;
 
+	if (((mmu_->getPIR() >> 5) & 7) >= start_level)  // programmed interrupt request
+		return true;
+
 	for(uint8_t i=start_level; i < 8; i++) {
 		if (queued_interrupts[i].empty() == false)
 			return true;
@@ -309,6 +313,27 @@ void cpu::execute_any_pending_interrupt()
 	// PDP-11_70_Handbook_1977-78.pdf page 1-5, "processor priority"
 	uint8_t start_level   = current_level + 1;
 
+	// programmed interrupt request: bits 7-5 of the PIR give the highest level asked for. it is
+	// taken before devices of its own level, and stays until the program clears it
+	const uint8_t pir_level = (mmu_->getPIR() >> 5) & 7;
+
+	if (pir_level) {
+		any_queued_interrupts = true;
+
+		bool device_first = false;
+		for(uint8_t i=pir_level + 1; i < 8; i++)
+			device_first |= queued_interrupts[i].empty() == false;
+
+		if (pir_level >= start_level && !device_first) {
+			DOLOG(log_ss::LS_TRACE, "Invoking programmed interrupt (IPL %d, current: %d)", pir_level, current_level);
+			trap(0240, pir_level);
+#if defined(FREERTOS)
+			xSemaphoreGive(qi_lock);
+#endif
+			return;
+		}
+	}
+
 	for(uint8_t i=0; i < 8; i++) {
 		if (queued_interrupts[i].empty() == false) {
 			any_queued_interrupts = true;
@@ -319,6 +344,12 @@ void cpu::execute_any_pending_interrupt()
 			auto     vector = queued_interrupts[i].begin();
 			uint16_t v      = *vector;
 			queued_interrupts[i].erase(vector);
+
+			if (v == 0100) {  // KW11-L: queue it again when ticks were missed while the CPU was busy
+				kw11_l *const kw = b->getKW11_L();
+				if (kw && kw->tick_taken())
+					queued_interrupts[i].insert(0100);
+			}
 
 			if (cnsl) {
 				if (v == 0100) {  // 50 Hz interrupt

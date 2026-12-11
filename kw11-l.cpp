@@ -77,6 +77,7 @@ FLASHMEM void kw11_l::show_state(console *const cnsl) const
 {
 	cnsl->put_string_lf(format("CSR: %06o", lf_csr));
 	cnsl->put_string_lf(format("%" PRIu64 " total ticks, %" PRIu64 " while enabled, %" PRIu64 " interrupts", total_ticks, enabled_ticks, int_triggered));
+	cnsl->put_string_lf(format("%d ticks owed to the CPU, %" PRIu64 " dropped (more than 2 seconds behind)", int(pending_ticks), ticks_dropped));
 #if defined(LOAD_GAUGE_PIN)
 	cnsl->put_string_lf(format("last instruction count (for load calculation): %" PRIu64 ", divider: %" PRIu64, last_instructions_count, max_instructions_count));
 #endif
@@ -133,6 +134,8 @@ void kw11_l::reset(const bool hard)
 		my_unique_lock lck(&lc_csr_lock);
 		lf_csr = 0;
 	}
+
+	pending_ticks = 0;
 }
 
 void kw11_l::do_interrupt()
@@ -142,8 +145,25 @@ void kw11_l::do_interrupt()
 
 	if (get_lf_crs() & 64) {
 		int_triggered++;
+
+		// at most 2 seconds behind: after a longer stall the time is lost rather than
+		// flooding the OS with clock interrupts
+		if (pending_ticks < 2 * std::max(1, int(int_frequency)))
+			pending_ticks++;
+		else
+			ticks_dropped++;
+
 		b->getCpu()->queue_interrupt(6, 0100);
 	}
+}
+
+bool kw11_l::tick_taken()
+{
+	// runs with the CPU's interrupt queue locked: must not queue an interrupt itself
+	if (pending_ticks > 0)
+		pending_ticks--;
+
+	return pending_ticks > 0;
 }
 
 int kw11_l::get_interrupt_frequency()
@@ -283,6 +303,9 @@ void kw11_l::write_word(const uint16_t a, const uint16_t value)
 
 	DOLOG(log_ss::LS_GENERIC, "WRITE-I/O set line frequency clock/status register: %06o", value);
 	lf_csr = value;
+
+	if ((value & 64) == 0)  // interrupts off: no ticks are owed anymore
+		pending_ticks = 0;
 }
 
 void kw11_l::set_lf_crs_b7()

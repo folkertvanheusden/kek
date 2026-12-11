@@ -752,6 +752,7 @@ bool bus::write_IO(const uint16_t a, const word_mode_t word_mode, const int page
 		}
 
 		mmu_->setPIR(value);
+		c->pir_changed();
 
 		return false;
 	}

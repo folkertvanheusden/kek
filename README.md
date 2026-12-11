@@ -103,6 +103,14 @@ Serve the disk image from a PC with nbdkit (`-o` is needed). Use a copy, the emu
 
     nbdkit -f -o -p 10809 file disk.img
 
+Here the NBD server runs on the Rock Pi (192.168.10.151), not on the development PC. The systemd service
+`nbd-pdp11.service` serves `/home/richard/nbd/pdp11os-new.img` on 192.168.10.151 port 10809, so give
+`cfgdisk` that address. Copy the image there to change it, with the service stopped:
+
+    sudo systemctl stop nbd-pdp11
+    scp disk.img 192.168.10.151:nbd/pdp11os-new.img
+    sudo systemctl start nbd-pdp11
+
 Then at the emulator prompt type `cfgdisk` and answer:
 
 1. disk type: `1` RK05, `2` RL02 or `3` RP06
@@ -188,6 +196,8 @@ Changes in this fork, on top of upstream commit 11aa556.
 * `cfgdisk` saves the disk setup, which is restored at power-up on the ESP32. New commands `loaddisk` and `forgetdisk`, the latter also unloads the disks.
 * The `deuna`/`deqna` setting is saved and restored the same way, see `loadeth` and `deuna off`.
 * NBD: no more crash (double free) when the server cannot be reached.
+* KW11-L: clock ticks are no longer lost while the CPU is busy (e.g. a disk transfer over NBD), they are handed over
+  afterwards, up to 2 seconds worth. The OS clock, and timers like the DECnet hello, no longer run slow.
 * VXLAN: full size Ethernet frames are no longer cut off.
 * Faster emulation, on the ESP32-S3 about twice the speed under pdp11_os: the MMU access table is no longer copied for
   every memory access, the interrupt check is cheaper, `go` uses the plain run loop unless tracing or breakpoints are

@@ -148,6 +148,7 @@ public:
 
 	void init_interrupt_queue();
 	void queue_interrupt(const uint8_t level, const uint16_t vector);
+	void pir_changed() { any_queued_interrupts = true; }  // look at the PIR again
 	void unqueue_interrupt(const uint8_t level, const uint16_t vector);
 	std::array<std::set<uint16_t>, 8> get_queued_interrupts() const { return queued_interrupts; }
 	bool check_if_interrupts_pending() const { return any_queued_interrupts; }
