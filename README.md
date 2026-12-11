@@ -238,9 +238,10 @@ and the prebuilt Arduino network stack does not reassemble those (CONFIG_LWIP_IP
 Performance
 -----------
 
-Profiled on a Luckfox Pico Plus (Cortex-A7): the emulator is now 1.8 to 2 times as fast as with the upstream build
-flags (benchmark: 151 % -> 298 % of a real PDP-11/70 without MMU, 139 % -> 252 % with MMU). The changes are generic
-and apply to all targets:
+Profiled on a Luckfox Pico Plus (Cortex-A7). Against the upstream build flags, the benchmark went from 151 % to
+298 % of a real PDP-11/70 without MMU and from 139 % to 252 % with MMU (source changes plus TURBO -O3), and to 359 % /
+289 % (2.4 / 2.1 times as fast) with the Luckfox build's Thumb-2 and profile-guided optimisation. The source changes
+are generic and apply to all targets:
 
 * cpu::run_until(): the run loop no longer calls step() (with its try block) for every instruction.
 * MOV, the most frequent instruction, is decoded directly in the run loop instead of in double_operand_instructions().

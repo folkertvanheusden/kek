@@ -2,3 +2,4 @@ work/
 build*/
 out/
 prof/obj/
+pgo-data/

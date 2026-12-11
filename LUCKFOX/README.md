@@ -59,6 +59,7 @@ Files:
 * `toolchain-luckfox.cmake`: CMake toolchain file (Cortex-A7, NEON/VFPv4, hard float, static).
 * `build.sh`: fetches the toolchain, builds the libraries and kek.
 * `deploy.sh`: copies kek to the board.
+* `pgo-train.sh`: profile-guided build (trains on the board, see Build variants).
 
 Build variants
 --------------
@@ -67,8 +68,16 @@ Build variants
 
     KEK_TURBO=1 KEK_OPT=-O3 ./build.sh     # out/kek-turbo-O3, fastest
     KEK_PROF=1 ./build.sh                  # adds the sampling profiler
+    KEK_TURBO=1 KEK_OPT=-O3 ./pgo-train.sh bench-50hz.rl02 pdp11os.rl02
+                                           # profile-guided: out/kek-turbo-O3-pgouse, fastest
 
 `KEK_TURBO=1` compiles out all logging (`-l`/`-L` then do nothing).
+
+Profile-guided build: `pgo-train.sh` builds an instrumented kek (`KEK_PGO=gen`), runs it on the board (adb, or ssh
+with `LUCKFOX_HOST`) for benchmark test 1 and 2 from the first image and a 60 s boot of every further image (booted
+from a copy), pulls the counters to `pgo-data/` and builds with them (`KEK_PGO=use`). The image names are files in
+`/userdata/kek` on the board. With an existing `pgo-data/`, `KEK_PGO=use ./build.sh` rebuilds without training; after
+source changes, train again (functions whose code changed lose their profile).
 
 Profiling: the board's kernel has no perf, so `prof/sampler.c` interrupts the busiest thread (the emulated CPU)
 every 500 us and records the PC. Run the `KEK_PROF=1` build, `echo reset > $KEK_PROF_OUT.ctl` to start and
@@ -134,6 +143,8 @@ higher is better; % is relative to the real PDP-11/70 listed there), on a Luckfo
 | cpu::run_until() instead of step() per instruction       | 0x1b80a (232 %) | 0x0bf65 (203 %) |
 | register-mode operands inline in getGAM()/putGAM()       | 0x1b9ff (233 %) | 0x0c1d3 (206 %) |
 | MOV decoded directly in the run loop                     | 0x233b5 (298 %) | 0x0ed3a (252 %) |
+| Thumb-2 instruction set (-mthumb)                        | 0x25411 (315 %) | 0x0ff99 (271 %) |
+| profile-guided optimisation (pgo-train.sh)               | 0x2a887 (359 %) | 0x10fd3 (289 %) |
 
 How: the profiler above, run on the board during both tests (~64000 samples each), then the hottest functions and
 source lines examined and, where needed, the disassembly. Each change was measured on its own; run-to-run noise was
@@ -141,6 +152,23 @@ about 0.5 %. The changes are generic C++ and apply to every target, but the numb
 
 What was changed, and why, in order of effect:
 
+* **Profile-guided optimisation (+14 % / +6 % over the Thumb-2 build).** *Why:* the profile shows the time spread
+  over a few large functions (the run loop, getGAM_memory(), the operand decoders) full of branches whose likely
+  direction GCC cannot know: which addressing mode, which opcode group, RAM or I/O page. Hand-tuning that (inlining
+  more) made things slower (see "Tried and dropped"). With a profile, GCC lays out the common path as straight-line
+  code, moves rare paths out of the way, and inlines and unrolls only where the counts say it pays. *What:* no source
+  changes. `KEK_PGO=gen` builds with `-fprofile-generate`, plus prof/pgo_dump.c: kek is normally killed rather than
+  exiting, so a helper thread writes the counters (`__gcov_dump()`) when a control file appears. `KEK_PGO=use`
+  builds with `-fprofile-use -fprofile-partial-training` (code that never ran in training is still optimised
+  normally, not for size). `-fprofile-prefix-path` takes the build directory out of the profile file names, so the
+  gen and use builds can live in different directories. pgo-train.sh does the whole round trip. Trained on the
+  benchmark and a pdp11_os boot, it also helps what it was not trained on: the UNIX V7 session below takes 11.4 s
+  instead of 12.7 s.
+* **Thumb-2 (+6 % / +8 %).** *Why:* the Cortex-A7 has a 32 KB instruction cache and a weak front end; the hot code
+  (run loop, decoders, memory paths) is large after all the inlining. Thumb-2 encodes most instructions in 16 bits:
+  the binary shrinks by 12 % (1.76 MB against 2.00 MB) and more of the hot path stays in cache, with the same
+  instructions available. *What:* `-mthumb` in the toolchain file's CPU flags, so all kek objects are Thumb-2 (the
+  libraries stay ARM; calls between the two are handled by the linker).
 * **MOV decoded directly in the run loop (+28 % / +23 %).** *Why:* after run_until(), the largest single cost was
   the entry of double_operand_instructions() (6 % on its first line): a big function with a big switch, so every call
   saves many registers and sets up a large frame, and every two-operand instruction pays that. MOV is the most
@@ -199,7 +227,8 @@ Tried and dropped:
   The compiler is already allowed to use NEON where it can (`-mfpu=neon-vfpv4`).
 
 Checked: pdp11_os boots to login; a UNIX V7 session from work/werkend-mu (boot, `ls -l /bin | wc`, `tr`, compiling
-and running a small C program, `sum /unix`) gives the same output with and without the run_until()/inline changes.
+and running a small C program, `sum /unix`) gives the same output with and without the run_until()/inline changes,
+and with the Thumb-2 and profile-guided builds.
 
 Where the time goes now: the run loop with the inlined MOV and memory paths ~36 %, getGAM_memory() (memory
 addressing modes) ~15 %, bus::read ~12 %, single_operand_instructions() ~12 %, double_operand_instructions() ~11 %.
