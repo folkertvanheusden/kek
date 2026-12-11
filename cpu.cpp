@@ -80,7 +80,7 @@ void cpu::reset()
 	memset(sp,      0x00, sizeof sp     );
 	pc   = 0;
 	psw  = 0;  // 7 << 5;
-	fpsr = 0;
+	update_reg_ptrs();
 	init_interrupt_queue();
 	instructions_executed = 0;
 	processing_trap_depth = 0;
@@ -90,44 +90,19 @@ void cpu::reset()
 HOTCODE uint16_t cpu::get_register(const int nr) const
 {
 	assert(nr >= 0 && nr < 8);
-	if (nr < 6) {
-		int set = get_register_set();
-		return regs0_5[set][nr];
-	}
-
-	if (nr == 6)
-		return sp[getPSW_runmode()];
-
-	return pc;
+	return *reg_ptr[nr];
 }
 
 uint16_t *cpu::get_register_pointer(const int nr)
 {
 	assert(nr >= 0 && nr < 8);
-	if (nr < 6) {
-		int set = get_register_set();
-		return &regs0_5[set][nr];
-	}
-
-	if (nr == 6)
-		return &sp[getPSW_runmode()];
-
-	return &pc;
+	return reg_ptr[nr];
 }
 
 HOTCODE void cpu::set_register(const int nr, const uint16_t value)
 {
 	assert(nr >= 0 && nr < 8);
-	if (nr < 6) {
-		int set = get_register_set();
-
-		regs0_5[set][nr] = value;
-	}
-	else if (nr == 6)
-		sp[getPSW_runmode()] = value;
-	else {
-		pc = value;
-	}
+	*reg_ptr[nr] = value;
 }
 
 void cpu::set_registerLowByte(const int nr, const word_mode_t word_mode, const uint16_t value)
@@ -156,15 +131,8 @@ bool cpu::put_result(const gam_rc_t & g, const uint16_t value)
 
 HOTCODE uint16_t cpu::add_register(const int nr, const uint16_t value)
 {
-	if (nr < 6)
-		return regs0_5[get_register_set()][nr] += value;
-
-	if (nr == 6)
-		return sp[getPSW_runmode()] += value;
-
-	assert(nr == 7);
-
-	return pc += value;
+	assert(nr >= 0 && nr < 8);
+	return *reg_ptr[nr] += value;
 }
 
 void cpu::lowlevel_register_set(const uint8_t set, const uint8_t reg, const uint16_t value)
@@ -233,6 +201,8 @@ HOTCODE void cpu::setBitPSW(const int bit, const bool v)
 {
 	psw &= ~(1 << bit);
 	psw |= v << bit;
+	if (bit >= 11)  // register set or mode (bit is a constant in the hot callers)
+		update_reg_ptrs();
 }
 
 HOTCODE void cpu::setPSW_c(const bool v)
@@ -276,6 +246,7 @@ void cpu::setPSW(const uint16_t v, const bool limited)
 	else {
 		psw = v & 0174377;  // mask off reserved bits
 	}
+	update_reg_ptrs();
 }
 
 HOTCODE void cpu::setPSW_flags_nzv(const uint16_t value, const word_mode_t word_mode)
@@ -1753,6 +1724,7 @@ void cpu::trap(uint16_t vector, const int new_ipl)
 
 			// make sure the trap vector is retrieved from kernel space
 			psw &= 037777;  // mask off 14/15 to make it into kernel-space
+			update_reg_ptrs();
 
 			auto space = mmu_->get_use_data_space(0) ? d_space : i_space;
 			setPC(b->read_word(vector + 0, space));
@@ -2769,6 +2741,39 @@ std::unordered_map<std::string, std::vector<std::string> > cpu::disassemble(cons
 	return out;
 }
 
+// Conditional branches, decided by a table instead of a switch: entry ((instr >> 12) & 8) | ((instr >> 8) & 7)
+// has bit (PSW & 017) set when the branch is taken for those N Z V C bits. Same conditions as
+// conditional_branch_instructions_evaluate() (still used by the debugger and the disassembler).
+static const std::array<uint16_t, 16> branch_table = [] {
+	std::array<uint16_t, 16> t { };
+	for(int cond=0; cond<16; cond++) {
+		uint16_t instr = ((cond & 8) << 12) | ((cond & 7) << 8);
+		for(int nzvc=0; nzvc<16; nzvc++) {
+			bool n = nzvc & 8, z = nzvc & 4, v = nzvc & 2, c = nzvc & 1;
+			bool take = false;
+			switch(instr >> 8) {
+				case 0001: take = true;            break;  // BR
+				case 0002: take = !z;              break;  // BNE
+				case 0003: take = z;               break;  // BEQ
+				case 0004: take = n == v;          break;  // BGE
+				case 0005: take = n != v;          break;  // BLT
+				case 0006: take = n == v && !z;    break;  // BGT
+				case 0007: take = n != v || z;     break;  // BLE
+				case 0200: take = !n;              break;  // BPL
+				case 0201: take = n;               break;  // BMI
+				case 0202: take = !c && !z;        break;  // BHI
+				case 0203: take = c || z;          break;  // BLOS
+				case 0204: take = !v;              break;  // BVC
+				case 0205: take = v;               break;  // BVS
+				case 0206: take = !c;              break;  // BCC
+				case 0207: take = c;               break;  // BCS
+			}
+			t[cond] |= take << nzvc;
+		}
+	}
+	return t;
+}();
+
 // step_interrupts() and step_instruction() are always_inline so that step() and run_until() each
 // get a copy without a call in between: run_until() is only faster if its loop body is flat.
 HOTCODE __attribute__((always_inline)) inline void cpu::step_interrupts()
@@ -2811,7 +2816,22 @@ HOTCODE __attribute__((always_inline)) inline bool cpu::step_instruction()
 		return true;
 	}
 
-	if (double_operand_instructions(instr) || conditional_branch_instructions(instr) || condition_code_operations(instr) || misc_operations(instr)) {
+	// Conditional branches (000400-003777, 100000-103777) straight away: through the decoders below
+	// they paid for the entry of double_operand_instructions() and single_operand_instructions()
+	// (both big functions) before conditional_branch_instructions() got them.
+	if ((instr & 0074000) == 0 && (instr & 0103400) != 0) {
+		if ((branch_table[((instr >> 12) & 8) | ((instr >> 8) & 7)] >> (psw & 017)) & 1)
+			add_register(7, int8_t(instr) * 2);
+		return true;
+	}
+
+	// Group 0 (single operand: DEC, INC, CLR, TST, ..., also JSR, RTS, SPL, ...): skip
+	// double_operand_instructions(), which would only pass it on to single_operand_instructions().
+	if ((instr & 070000) == 0) {
+		if (single_operand_instructions(instr) || condition_code_operations(instr) || misc_operations(instr))
+			return true;
+	}
+	else if (double_operand_instructions(instr) || condition_code_operations(instr) || misc_operations(instr)) {
 		return true;
 	}
 
@@ -2925,7 +2945,7 @@ cpu *cpu::deserialize(const JsonVariantConst j, bus *const b, kek_event_t *const
 
         c->pc                    = j["pc"];
         c->psw                   = j["psw"];
-        c->fpsr                  = j["fpsr"];
+        c->update_reg_ptrs();
         c->stack_limit_register  = j["stack_limit_register"];
         c->processing_trap_depth = j["processing_trap_depth"];
         c->instructions_executed = j["instructions_executed"];

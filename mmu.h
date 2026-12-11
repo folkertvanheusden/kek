@@ -4,6 +4,7 @@
 #if IS_POSIX
 #include <ArduinoJson.h>
 #endif
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include "cpu.h"
@@ -60,6 +61,7 @@ private:
 	uint16_t PIR     { 0 };
 	uint16_t CSR     { 0 };
 	uint32_t io_base { 0 };
+	uint32_t ram_limit { 0 };  // min(io_base, memory size): below it a physical address is plain RAM
 
 	memory  *m      { nullptr };
 	cpu     *c      { nullptr };
@@ -69,7 +71,10 @@ private:
 	void set_par_pdr(const JsonVariantConst j_in, const int run_mode, const d_i_space_t d);
 #endif
 
-	void update_io_base() { io_base = is_enabled() ? (getMMR3() & 16 ? 017760000 : 0760000) : 0160000; }
+	void update_io_base() {
+		io_base   = is_enabled() ? (getMMR3() & 16 ? 017760000 : 0760000) : 0160000;
+		ram_limit = m ? std::min(io_base, m->get_memory_size()) : 0;
+	}
 
 	void verify_page_access(const ppi_t page_index, const bool is_write);
 	void verify_page_length(const uint16_t virt_addr, const ppi_t page_index);
@@ -106,6 +111,7 @@ public:
 	// MMR3 has a "use data space" bit per mode: kernel 4, supervisor 2, user 1
 	bool     get_use_data_space(const int run_mode) const { return MMR3 & ((0x1024 >> (run_mode * 4)) & 7); }
 	uint32_t get_io_base() const { return io_base; }
+	uint32_t get_ram_limit() const { return ram_limit; }
 
 	memory_addresses_t            calculate_physical_address(const int run_mode, const uint16_t a) const;
 	std::pair<trap_action_t, int> get_trap_action(const int page_index, const bool is_write);
@@ -144,7 +150,23 @@ public:
 
 	bool     isMMR1Locked() const { return MMR0 & 0160000; }
 	void     clearMMR1();
-	void     add_to_MMR1(const int8_t delta, const uint8_t reg);
+	// Records an auto-increment/decrement for MMR1 (undone by an MMU abort). Inline: it runs for
+	// every (Rn)+, -(Rn), @(Rn)+ and @-(Rn) operand, and as a call it took ~3 % of the run time.
+	void     add_to_MMR1(const int8_t delta, const uint8_t reg) {
+		assert(reg <= 7);
+		assert(delta >= -2 && delta <= 2);
+		assert((getMMR0() & 0160000) == 0);  // MMR1 should not be locked
+
+		if (MMR1nr) {
+			MMR1  |= (delta & 31) << 11;
+			MMR1  |= reg << 8;
+		}
+		else {
+			MMR1  |= (delta & 31) << 3;
+			MMR1  |= reg;
+			MMR1nr = true;
+		}
+	}
 
 	void     trap_if_odd(const int page_index);
 

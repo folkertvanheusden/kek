@@ -137,24 +137,6 @@ void mmu::clearMMR1()
 	MMR1nr = false;
 }
 
-HOTCODE void mmu::add_to_MMR1(const int8_t delta, const uint8_t reg)
-{
-	assert(reg >= 0 && reg <= 7);
-	assert(delta >= -2 && delta <= 2);
-
-	assert((getMMR0() & 0160000) == 0);  // MMR1 should not be locked
-
-	if (MMR1nr) {
-		MMR1  |= (delta & 31) << 11;
-		MMR1  |= reg << 8;
-	}
-	else {
-		MMR1  |= (delta & 31) << 3;
-		MMR1  |= reg;
-		MMR1nr = true;
-	}
-}
-
 void mmu::write_pdr(const uint32_t a, const int run_mode, const uint16_t value, const word_mode_t word_mode)
 {
 	d_i_space_t d          = a & 16 ? d_space : i_space;

@@ -96,7 +96,7 @@ alone does not give (frames sent on it never reach the host's own IP stack, and 
     KEK_TURBO=1 KEK_OPT=-O3 ./build.sh     # out/kek-turbo-O3, fastest
     KEK_PROF=1 ./build.sh                  # adds the sampling profiler
     KEK_TURBO=1 KEK_OPT=-O3 ./pgo-train.sh bench-50hz.rl02 pdp11os.rl02
-                                           # profile-guided: out/kek-turbo-O3-pgouse, fastest
+                                           # profile-guided: out/kek-turbo-O3-pgouse
 
 `KEK_TURBO=1` compiles out all logging (`-l`/`-L` then do nothing).
 
@@ -105,7 +105,9 @@ with `LUCKFOX_HOST`) for benchmark test 1 and 2 from the first image and a 60 s 
 from a copy), pulls the counters to `pgo-data/` and builds with them (`KEK_PGO=use`). The image names are files in
 `/userdata/kek` on the board. With an existing `pgo-data/`, `KEK_PGO=use ./build.sh` rebuilds without training; after
 source changes, train again: functions whose code changed lose their profile (`-Wno-coverage-mismatch` makes GCC
-optimise them without it instead of failing).
+optimise them without it instead of failing). Since the register, branch and RAM-limit changes below, PGO no
+longer pays (+1 % without MMU, -4 % with MMU), so the plain TURBO -O3 build is the one to use; the PGO tooling stays
+for later experiments.
 
 Profiling: the board's kernel has no perf, so `prof/sampler.c` interrupts the busiest thread (the emulated CPU)
 every 500 us and records the PC. Run the `KEK_PROF=1` build, `echo reset > $KEK_PROF_OUT.ctl` to start and
@@ -158,7 +160,8 @@ Performance
 
 Measured with the benchmark from https://vanheusden.com/emulation/PDP-11/benchmark/ (loop count in 10 seconds,
 higher is better; % is relative to the real PDP-11/70 listed there), on a Luckfox Pico Plus (one Cortex-A7 at
-1.1 GHz). Test 1 is "without MMU", test 2 "with MMU". Each row includes the ones above it.
+1.1 GHz). Test 1 is "without MMU", test 2 "with MMU". Each row includes the ones above it, except that the rows
+after the PGO one are built without PGO (it stopped paying, see Build variants).
 
 | step                                                     | without MMU     | with MMU        |
 |----------------------------------------------------------|-----------------|-----------------|
@@ -173,13 +176,42 @@ higher is better; % is relative to the real PDP-11/70 listed there), on a Luckfo
 | MOV decoded directly in the run loop                     | 0x233b5 (298 %) | 0x0ed3a (252 %) |
 | Thumb-2 instruction set (-mthumb)                        | 0x25411 (315 %) | 0x0ff99 (271 %) |
 | profile-guided optimisation (pgo-train.sh)               | 0x2a887 (359 %) | 0x10fd3 (289 %) |
+| register pointer table (no PGO from here on)             | 0x280d0 (338 %) | 0x11089 (289 %) |
+| branches by table, group 0 straight to its decoder       | 0x2b29c (365 %) | 0x12131 (307 %) |
+| mmu::add_to_MMR1() inline                                | 0x2cab8 (377 %) | 0x12923 (316 %) |
+| one precomputed RAM limit in the bus fast path           | 0x2f788 (401 %) | 0x138a4 (332 %) |
 
 How: the profiler above, run on the board during both tests (~64000 samples each), then the hottest functions and
 source lines examined and, where needed, the disassembly. Each change was measured on its own; run-to-run noise was
 about 0.5 %. The changes are generic C++ and apply to every target, but the numbers are from the Luckfox only.
 
-What was changed, and why, in order of effect:
+What was changed, and why, in order of effect (the four newest are measured against the Thumb-2 build without
+PGO, 0x2573a / 0x100d4 in the same session):
 
+* **Branches by table, group 0 straight to its decoder (+7.8 % / +6.1 %).** *Why:* the benchmark's inner loop is
+  MOV, DEC, BNE, sixteen times per pass. MOV was already decoded in the run loop, but BNE went through
+  double_operand_instructions() and then single_operand_instructions() (which both reject it, after paying for their
+  big prologues) before conditional_branch_instructions() took it; DEC went through double_operand_instructions()
+  only to be passed on. *What:* step_instruction() recognises the conditional branches (000400-003777,
+  100000-103777) and decides them with a table: 16 entries, one per branch, each a 16-bit mask over the N Z V C bits,
+  so taking a branch is one load, a shift and a test, and the run loop hardly grows (inlining whole decoders made it
+  slower, see below). Group 0 (single-operand and the misc/condition-code instructions) goes straight to
+  single_operand_instructions(). The table is built at start-up from the same conditions as
+  conditional_branch_instructions_evaluate(), which the debugger and disassembler keep using.
+* **Register pointer table (+6.4 % / +6.3 %).** *Why:* every register access (get_register(), set_register(),
+  add_register(), all over the decoders and getGAM()) branched on the register number and then read the PSW: bit 11
+  for the register set of R0-R5, bits 14-15 for which stack pointer is R6. *What:* `reg_ptr[8]` points at the current
+  R0-R7 and the accessors are one load. update_reg_ptrs() runs on every change of those PSW bits: reset, setPSW(),
+  setBitPSW() for bits 11-15, the trap entry (which clears the mode bits directly), lowlevel_psw_set() and
+  deserialisation; nothing else writes the PSW.
+* **One precomputed RAM limit (+6.3 % / +5.2 %).** *Why:* the inline RAM test in bus::read()/write() compared the
+  physical address against the I/O base (from the MMU) and against the memory size (from the memory object): two
+  pointer chains and two compares on every access. *What:* mmu::update_io_base(), which already runs whenever the I/O
+  base can change (MMR0/MMR3 writes, reset, a new memory object via mmu::begin()), also stores
+  min(io_base, memory size); the fast path compares against that alone. The gain is larger than one compare: the
+  smaller fast path also changed what GCC inlines around it.
+* **mmu::add_to_MMR1() inline (+3.5 % / +2.7 %).** It records every auto-increment/decrement for MMR1 and was a call
+  for each (Rn)+, -(Rn), @(Rn)+ and @-(Rn) operand; it is now inline in mmu.h.
 * **Profile-guided optimisation (+14 % / +6 % over the Thumb-2 build).** *Why:* the profile shows the time spread
   over a few large functions (the run loop, getGAM_memory(), the operand decoders) full of branches whose likely
   direction GCC cannot know: which addressing mode, which opcode group, RAM or I/O page. Hand-tuning that (inlining
@@ -248,17 +280,25 @@ Tried and dropped:
   instruction cache pressure) costs more than the saved function entries. Only MOV pays off.
 * **The whole of double_operand_instructions() always_inline in the run loop**: 0x217af / 0x0e320, 5 % slower than
   MOV alone, for the same reason.
-* **Branches decoded directly** (they pass through double_operand_instructions() and single_operand_instructions()
-  first, which both reject them): no measurable effect on the benchmark, which has few branches; not kept without a
-  measured gain.
+* **Branches decoded directly, first attempt** (before MOV was decoded in the run loop, with a switch): no
+  measurable effect then. The table version above, once MOV and the register table had removed other costs, gave
+  +7.8 %.
+* **bus::read()/write() forced inline (always_inline)**: 8 % slower; GCC had left them out of line in getGAM_memory()
+  for good reason (code size).
+* **PDR accessed/written bits only stored when not yet set** (a load and test instead of a read-modify-write per
+  access): 5 % slower, presumably the extra branch on every access.
 * **NEON.** The emulator executes one dependent PDP-11 instruction at a time; there is no data parallelism to use.
   The compiler is already allowed to use NEON where it can (`-mfpu=neon-vfpv4`).
 
 Checked: pdp11_os boots to login; a UNIX V7 session from work/werkend-mu (boot, `ls -l /bin | wc`, `tr`, compiling
 and running a small C program, `sum /unix`) gives the same output with and without the run_until()/inline changes,
-and with the Thumb-2 and profile-guided builds.
+and with the Thumb-2 and profile-guided builds. After the register/branch/RAM-limit changes: the same V7 output
+(10.6 s), and the newest pdp11_os image boots, logs in and runs its own test programs `stress` ("all passed") and
+`cctest` (143 lines, identical to the previous build's), 7 % faster.
 
-Where the time goes now: the run loop with the inlined MOV and memory paths ~36 %, getGAM_memory() (memory
-addressing modes) ~15 %, bus::read ~12 %, single_operand_instructions() ~12 %, double_operand_instructions() ~11 %.
-As the CMP/ADD experiment shows, simply inlining more is not the way on a Cortex-A7; a smaller, table-driven decoder
-would be the next thing to try.
+Where the time goes now (test 1, before the last two changes): the run loop with the inlined MOV, branches and
+memory paths ~55 %, getGAM_memory() (memory addressing modes) ~17 %, bus::read() ~10 %,
+single_operand_instructions() ~6 %, double_operand_instructions() ~3 %; with the MMU on, the translation
+(calculate_physical_address_mapped()) adds ~12 %. What is left is spread thinly over many lines. As the CMP/ADD and
+forced-inline experiments show, inlining more is not the way on a Cortex-A7; the wins came from removing work
+(branches, PSW tests, pointer chains) from paths that run on every instruction or every access.

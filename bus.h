@@ -168,7 +168,7 @@ public:
 		auto space = space_in != i_space && mmu_->get_use_data_space(run_mode) ? space_in : i_space;
 		const auto [ m_offset, page_index ] = mmu_->calculate_physical_address(run_mode, addr_in, false, space);
 
-		if (m_offset < mmu_->get_io_base() && m_offset < m->get_memory_size() && (word_mode == wm_byte || (m_offset & 1) == 0)) [[likely]] {
+		if (m_offset < mmu_->get_ram_limit() && (word_mode == wm_byte || (m_offset & 1) == 0)) [[likely]] {
 			mmu_->set_page_accessed(page_index);
 			uint16_t temp = word_mode == wm_byte ? m->read_byte(m_offset) : m->read_word(m_offset);
 			DOLOG(log_ss::LS_BUS, "READ from %06o/%07o %c %c: %06o (%d)", addr_in, m_offset, space == d_space ? 'D' : 'I', word_mode == wm_byte ? 'B' : 'W', temp, run_mode);
@@ -196,7 +196,7 @@ public:
 		auto space = space_in != i_space && mmu_->get_use_data_space(run_mode) ? space_in : i_space;
 		const auto [ m_offset, page_index ] = mmu_->calculate_physical_address(run_mode, addr_in, true, space);
 
-		if (m_offset < mmu_->get_io_base() && m_offset < m->get_memory_size() && (word_mode == wm_byte || (m_offset & 1) == 0)) [[likely]] {
+		if (m_offset < mmu_->get_ram_limit() && (word_mode == wm_byte || (m_offset & 1) == 0)) [[likely]] {
 			DOLOG(log_ss::LS_BUS, "WRITE to %06o/%07o %c %c: %06o", addr_in, m_offset, space == d_space ? 'D' : 'I', word_mode == wm_byte ? 'B' : 'W', value);
 			mmu_->set_page_written_to(page_index);
 			if (word_mode == wm_byte)

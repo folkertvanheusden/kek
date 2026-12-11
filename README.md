@@ -239,12 +239,17 @@ Performance
 -----------
 
 Profiled on a Luckfox Pico Plus (Cortex-A7). Against the upstream build flags, the benchmark went from 151 % to
-298 % of a real PDP-11/70 without MMU and from 139 % to 252 % with MMU (source changes plus TURBO -O3), and to 359 % /
-289 % (2.4 / 2.1 times as fast) with the Luckfox build's Thumb-2 and profile-guided optimisation. The source changes
-are generic and apply to all targets:
+401 % of a real PDP-11/70 without MMU and from 139 % to 332 % with MMU (2.7 / 2.4 times as fast), with the source
+changes below, TURBO -O3 and the Luckfox build's Thumb-2. The source changes are generic and apply to all targets:
 
 * cpu::run_until(): the run loop no longer calls step() (with its try block) for every instruction.
 * MOV, the most frequent instruction, is decoded directly in the run loop instead of in double_operand_instructions().
+* Conditional branches are decided in the run loop with a table (a mask over N Z V C per branch); single-operand
+  instructions go straight to their decoder.
+* Registers are accessed through a table of pointers to the current R0-R7, updated when the PSW changes mode or
+  register set, instead of testing the PSW on every access.
+* The inline RAM test compares against one precomputed limit (lower of I/O base and memory size); MMR1 bookkeeping
+  for auto-increment/decrement is inline.
 * The MMU-off address translation and aligned RAM reads/writes are inline; the rare cases stay out of line.
 * bus::read_IO() checks the console terminal first, as software polls its status register constantly.
 * The stop event is read with a relaxed load: the default one put two memory barriers around every instruction on ARM.

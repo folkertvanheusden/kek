@@ -48,7 +48,17 @@ private:
 	uint16_t sp[3 + 1]; // stackpointers, MF../MT.. select via 12/13 from PSW, others via 14/15
 	uint16_t pc                 { 0     };
 	uint16_t psw                { 0     };
-	uint16_t fpsr               { 0     };
+	// R0..R7 of the current register set and mode: get/set/add_register() go through this instead of
+	// testing PSW bit 11 (register set) and bits 14-15 (which SP) on every access. update_reg_ptrs()
+	// must follow every change of those PSW bits.
+	uint16_t *reg_ptr[8]        {       };
+	void update_reg_ptrs() {
+		const int set = get_register_set();
+		for(int i=0; i<6; i++)
+			reg_ptr[i] = &regs0_5[set][i];
+		reg_ptr[6] = &sp[getPSW_runmode()];
+		reg_ptr[7] = &pc;
+	}
 	uint16_t stack_limit_register { 0400 };
 	int      processing_trap_depth { 0  };
 	std::optional<int> delayed_trap {   };  // invoked after completion of the instruction
@@ -200,7 +210,7 @@ public:
 	void lowlevel_register_set(const uint8_t set, const uint8_t reg, const uint16_t value);
 	void lowlevel_register_sp_set(const uint8_t set, const uint16_t value);
 	uint16_t lowlevel_register_get(const uint8_t set, const uint8_t reg) const;
-	void lowlevel_psw_set(const uint16_t value) { psw = value; }
+	void lowlevel_psw_set(const uint16_t value) { psw = value; update_reg_ptrs(); }
 	uint16_t lowlevel_register_sp_get(const uint8_t nr) const { return sp[nr]; }
 
 	uint16_t  get_register        (const int nr) const;
