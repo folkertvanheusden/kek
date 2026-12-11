@@ -29,10 +29,11 @@
 
 constexpr const int max_pkt_size = 1512;
 
-eth_transport_vxlan::eth_transport_vxlan(const std::string & peer, const int port, const uint32_t id):
+eth_transport_vxlan::eth_transport_vxlan(const std::string & peer, const int port, const uint32_t id, eth_transport *const ip):
 	peer(peer),
 	port(port),
-	id(id)
+	id(id),
+	ip(ip)
 {
 }
 
@@ -42,6 +43,7 @@ eth_transport_vxlan::~eth_transport_vxlan()
 	if (fd != -1)
 		close(fd);
 #endif
+	delete ip;
 }
 
 bool eth_transport_vxlan::begin()
@@ -65,16 +67,27 @@ bool eth_transport_vxlan::begin()
 		return false;
 	}
 #endif
-	return true;
+	return ip == nullptr || ip->begin();
 }
 
 std::string eth_transport_vxlan::identifier() const
 {
-	return format("vxlan:%s:%d/%d", peer.c_str(), port, id);
+	return format("vxlan:%s:%d/%d", peer.c_str(), port, id) + (ip ? "+" + ip->identifier() : std::string(""));
+}
+
+void eth_transport_vxlan::show_state(console *const cnsl) const
+{
+	eth_transport::show_state(cnsl);
+
+	if (ip)
+		ip->show_state(cnsl);
 }
 
 bool eth_transport_vxlan::transmit(const uint8_t *const data, const size_t n_bytes)
 {
+	if (ip && n_bytes >= 14 && (data[12] != 0x60 || (data[13] & 0xf0) != 0x00))
+		return ip->transmit(data, n_bytes);
+
 	bool     rc        = true;
 	size_t   wrapped_n = n_bytes + 8;
 	uint8_t *wrapped   = new uint8_t[wrapped_n]();
@@ -126,6 +139,27 @@ bool eth_transport_vxlan::transmit(const uint8_t *const data, const size_t n_byt
 }
 
 std::pair<uint8_t *, size_t> eth_transport_vxlan::get(const int timeout)
+{
+	if (ip == nullptr)
+		return get_tunnel(timeout);
+
+	const uint64_t end = get_ms() + timeout;
+
+	do {
+		auto rc = get_tunnel(0);
+		if (rc.first)
+			return rc;
+
+		rc = ip->get(5);
+		if (rc.first)
+			return rc;
+	}
+	while(get_ms() < end);
+
+	return { nullptr, 0 };
+}
+
+std::pair<uint8_t *, size_t> eth_transport_vxlan::get_tunnel(const int timeout)
 {
 	uint8_t *pkt         = nullptr;
 	size_t   packet_size = 0;

@@ -1436,10 +1436,16 @@ FLASHMEM eth_transport *start_eth_transport(console *const cnsl, const std::stri
 	}
 #endif
 	else if (pars[0] == "vxlan") {
+		// on the board DECnet/MOP/LAT use the tunnel, IP goes over its own Wi-Fi
+#if defined(ESP32)
+		auto ip = [] { return static_cast<eth_transport *>(new eth_transport_wifi()); };
+#else
+		auto ip = [] { return static_cast<eth_transport *>(nullptr); };
+#endif
 		if (pars.size() == 3)
-			dev = new eth_transport_vxlan(pars[1], std::stoi(pars[2]));
+			dev = new eth_transport_vxlan(pars[1], std::stoi(pars[2]), 0, ip());
 		else if (pars.size() == 4)
-			dev = new eth_transport_vxlan(pars[1], std::stoi(pars[2]), std::stoi(pars[3]));
+			dev = new eth_transport_vxlan(pars[1], std::stoi(pars[2]), std::stoi(pars[3]), ip());
 		else
 			cnsl->put_string_lf("Invalid parameter count");
 	}
