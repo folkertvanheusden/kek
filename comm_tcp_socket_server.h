@@ -28,6 +28,8 @@ private:
 	SOCKET           fd        { INVALID_SOCKET };
 	SOCKET           cfd       { INVALID_SOCKET };
         my_lock          cfd_lock;
+
+	void drop_session(const SOCKET use_fd);
 	std::thread     *th        { nullptr        };
 
 	void setup_telnet_session();

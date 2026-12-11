@@ -202,6 +202,9 @@ Changes in this fork, on top of upstream commit 11aa556.
 * Linux networking: `deuna vxlan,host,port,id,eth0` (also `-I vxlan,...,eth0`) sends DEC traffic through the VXLAN
   tunnel and IP/ARP straight onto a wired interface, as the ESP32 does with Wi-Fi; the host itself can reach the
   emulated machine too, without TUN/TAP.
+* TCP console/DZ-11 server: a new client taking over no longer risks dropping itself (the old session's failed
+  read could close the new socket), poll() errors no longer end the session, and a client that disappears cannot
+  raise SIGPIPE (MSG_NOSIGNAL; SIGPIPE ignored on POSIX).
 
 2026-12-10
 

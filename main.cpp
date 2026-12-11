@@ -296,6 +296,12 @@ int main(int argc, char *argv[])
 {
 	//setlocale(LC_ALL, "");
 
+#if !defined(_WIN32)
+	// A TCP client (console, DZ-11 line, NBD server) that goes away must not end kek: without this, a write to
+	// its socket raises SIGPIPE, whose default action terminates the process.
+	signal(SIGPIPE, SIG_IGN);
+#endif
+
 #if defined(_WIN32)
 	WSADATA wsa_data { };
 	if (WSAStartup(0x202, &wsa_data) != 0)

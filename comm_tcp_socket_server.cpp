@@ -35,6 +35,12 @@
 #include "log.h"
 #include "utils.h"
 
+#if defined(MSG_NOSIGNAL)
+#define SEND_FLAGS MSG_NOSIGNAL
+#else
+#define SEND_FLAGS 0
+#endif
+
 
 void comm_tcp_socket_server::setup_telnet_session()
 {
@@ -94,10 +100,10 @@ bool comm_tcp_socket_server::is_connected()
 
 bool comm_tcp_socket_server::has_data()
 {
-	if (cfd == -1)
+	my_unique_lock lck(&cfd_lock);
+	if (cfd == INVALID_SOCKET)
 		return false;
 
-	my_unique_lock lck(&cfd_lock);
 #if defined(_WIN32)
 	WSAPOLLFD fds[] { { cfd, POLLIN, 0 } };
 	int rc = WSAPoll(fds, 1, 0);
@@ -106,6 +112,17 @@ bool comm_tcp_socket_server::has_data()
 	int rc = poll(fds, 1, 0);
 #endif
 	return rc == 1;
+}
+
+// A read or write on use_fd failed: end that session, but only if it is still the current one. A new client may
+// have taken over in the meantime (operator()()), and closing "cfd" here then dropped the new, working session.
+void comm_tcp_socket_server::drop_session(const SOCKET use_fd)
+{
+	my_unique_lock lck(&cfd_lock);
+	if (cfd == use_fd && cfd != INVALID_SOCKET) {
+		closesocket(cfd);
+		cfd = INVALID_SOCKET;
+	}
 }
 
 uint8_t comm_tcp_socket_server::get_byte()
@@ -132,21 +149,11 @@ uint8_t comm_tcp_socket_server::get_byte()
 		if (rc <= 0)
 			continue;
 
-#if defined(_WIN32)
 		if (recv(use_fd, reinterpret_cast<char *>(&c), 1, 0) <= 0) {
 			DOLOG(log_ss::LS_COMM, "comm_tcp_socket_server::get_byte: failed");
-			my_unique_lock lck(&cfd_lock);
-			closesocket(cfd);
-			cfd = INVALID_SOCKET;
+			drop_session(use_fd);
+			continue;  // no byte was read: wait for the next session instead of returning a 0
 		}
-#else
-		if (read(use_fd, reinterpret_cast<char *>(&c), 1) <= 0) {
-			DOLOG(log_ss::LS_COMM, "comm_tcp_socket_server::get_byte: failed");
-			my_unique_lock lck(&cfd_lock);
-			close(cfd);
-			cfd = -1;
-		}
-#endif
 		break;
 	}
 
@@ -155,37 +162,25 @@ uint8_t comm_tcp_socket_server::get_byte()
 
 void comm_tcp_socket_server::send_data(const uint8_t *const in, const size_t n)
 {
-	if (cfd == -1)  // not connected
-		return;
-
 	const uint8_t *p   = in;
 	size_t         len = n;
 
 	while(len > 0) {
-		int use_fd = -1;
+		SOCKET use_fd = INVALID_SOCKET;
 		{
 			my_unique_lock lck(&cfd_lock);
 			use_fd = cfd;
 		}
-#if defined(_WIN32)
-		int rc = send(use_fd, reinterpret_cast<const char *>(p), len, 0);
+		if (use_fd == INVALID_SOCKET)  // not connected
+			return;
+
+		// MSG_NOSIGNAL: a client that went away must not raise SIGPIPE, which ends kek
+		int rc = send(use_fd, reinterpret_cast<const char *>(p), len, SEND_FLAGS);
 		if (rc <= 0) {
-			DOLOG(log_ss::LS_COMM, "comm_tcp_socket_client::send_data: failed");
-			my_unique_lock lck(&cfd_lock);
-			closesocket(cfd);
-			cfd = INVALID_SOCKET;
+			DOLOG(log_ss::LS_COMM, "comm_tcp_socket_server::send_data: failed");
+			drop_session(use_fd);
 			break;
 		}
-#else
-		int rc = write(use_fd, p, len);
-		if (rc <= 0) {
-			DOLOG(log_ss::LS_COMM, "comm_tcp_socket_client::send_data: failed");
-			my_unique_lock lck(&cfd_lock);
-			close(cfd);
-			cfd = INVALID_SOCKET;
-			break;
-		}
-#endif
 		p   += rc;
 		len -= rc;
 	}
@@ -245,27 +240,29 @@ void comm_tcp_socket_server::operator()()
 #else
 		int rc = poll(fds, 1, 100);
 #endif
-		if (rc == 0)
+		// nothing, or an error such as EINTR: the current session is not affected
+		if (rc <= 0 || (fds[0].revents & POLLIN) == 0)
 			continue;
 
-		{
-			my_unique_lock lck(&cfd_lock);
-			// disconnect any existing client session
-			// yes, one can 'DOS' with this
-			if (cfd != INVALID_SOCKET) {
-				closesocket(cfd);
-				DOLOG(log_ss::LS_COMM, "Restarting session for port %d", port);
-			}
-		}
+		SOCKET temp = accept(fd, nullptr, nullptr);
+		if (temp == INVALID_SOCKET)  // e.g. the client gave up already: keep the current session
+			continue;
 
-		int temp = accept(fd, nullptr, nullptr);
-		if (temp != INVALID_SOCKET) {
-			set_nodelay(temp);
-			DOLOG(log_ss::LS_COMM, "Connected with %s", get_endpoint_name(temp).c_str());
-		}
+		set_nodelay(temp);
+		DOLOG(log_ss::LS_COMM, "Connected with %s", get_endpoint_name(temp).c_str());
+
+		// A new client takes over from the current one (which may be a dead connection that never sent a FIN).
+		// Swap first and close the old one afterwards, so other threads never use a closed descriptor that
+		// accept() could have handed out again.
+		SOCKET old = INVALID_SOCKET;
 		{
 			my_unique_lock lck(&cfd_lock);
+			old = cfd;
 			cfd = temp;
+		}
+		if (old != INVALID_SOCKET) {
+			closesocket(old);
+			DOLOG(log_ss::LS_COMM, "Restarting session for port %d", port);
 		}
 
 		if (setup_telnet)
