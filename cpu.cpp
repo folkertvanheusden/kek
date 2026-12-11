@@ -2733,7 +2733,8 @@ std::unordered_map<std::string, std::vector<std::string> > cpu::disassemble(cons
 	return out;
 }
 
-// always_inline: step() and run_until() each get their own copy
+// step_interrupts() and step_instruction() are always_inline so that step() and run_until() each
+// get a copy without a call in between: run_until() is only faster if its loop body is flat.
 HOTCODE __attribute__((always_inline)) inline void cpu::step_interrupts()
 {
 	instructions_executed++;
@@ -2756,7 +2757,8 @@ HOTCODE __attribute__((always_inline)) inline void cpu::step_interrupts()
 	}
 }
 
-// may throw (a trap during the instruction)
+// Throws an int when the instruction traps (MMU abort, odd address, bus error, ...); the trap
+// itself has been set up by then, the caller only has to resume.
 HOTCODE __attribute__((always_inline)) inline bool cpu::step_instruction()
 {
 	mmu_->MMRStartInstruction(pc);
@@ -2793,23 +2795,33 @@ HOTCODE bool cpu::step()
 	return true;
 }
 
+// The run loop. Calling step() per instruction cost a call plus the prologue/epilogue of a
+// function with a try block (all callee-saved registers pushed and popped): ~8 % of the run
+// time on a Cortex-A7, more than most instructions take to execute. Here the try is entered
+// once and left only on a trap (rare), after which the outer loop enters it again.
+//
+// stop_event is read with a relaxed load (load_relaxed_p): the default seq_cst load puts a
+// dmb barrier before and after it on ARM, i.e. two barriers per emulated instruction, worth
+// ~3.6 %. Relaxed is enough: the loop only has to see the new value eventually, and nothing
+// else is handed over through this variable.
 HOTCODE void cpu::run_until(kek_event_t *const stop_event)
 {
 	while(load_relaxed_p(stop_event) == EVENT_NONE) {
-		// the interrupt check is outside the try, as in step()
+		// first instruction after (re)entering: interrupt check outside the try, as in step()
 		step_interrupts();
 
 		try {
 			step_instruction();
 
-			// the common path: no trap, so stay inside this try. Unlike in step(), an exception
-			// from step_interrupts() is caught here instead of ending the emulation thread.
+			// Hot path. Unlike step(), an exception from step_interrupts() is caught here
+			// instead of ending the emulation thread.
 			while(load_relaxed_p(stop_event) == EVENT_NONE) {
 				step_interrupts();
 				step_instruction();
 			}
 		}
 		catch(const int exception_nr) {
+			// as in step()
 			DOLOG(log_ss::LS_TRACE, "trap during execution of command (%d)", exception_nr);
 
 			if (fp.trap_pending)

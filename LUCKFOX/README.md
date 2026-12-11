@@ -57,8 +57,8 @@ Files:
 * `build.sh`: fetches the toolchain, builds the libraries and kek.
 * `deploy.sh`: copies kek to the board.
 
-Speed
------
+Build variants
+--------------
 
 `build.sh` takes optional switches; each variant builds in its own directory and ends up as `out/kek<suffix>`:
 
@@ -67,18 +67,117 @@ Speed
 
 `KEK_TURBO=1` compiles out all logging (`-l`/`-L` then do nothing).
 
-Benchmark (iterations in 10 s, see https://vanheusden.com/emulation/PDP-11/benchmark/), Luckfox Pico Plus at 1.1 GHz:
-
-| build                         | without MMU      | with MMU         |
-|-------------------------------|------------------|------------------|
-| plain (-O2)                   | 0x11dd8 (151 %)  | 0x08299 (139 %)  |
-| TURBO, -O3                    | 0x13829 (165 %)  | 0x093c8 (157 %)  |
-| TURBO, -O3, with this branch  | 0x1b80a (232 %)  | 0x0bf65 (203 %)  |
-
-Percentages are relative to the PDP-11/70 on that page.
-
 Profiling: the board's kernel has no perf, so `prof/sampler.c` interrupts the busiest thread (the emulated CPU)
 every 500 us and records the PC. Run the `KEK_PROF=1` build, `echo reset > $KEK_PROF_OUT.ctl` to start and
 `echo dump > $KEK_PROF_OUT.ctl` to write `$KEK_PROF_OUT` (default `/tmp/kek-prof.bin`), then on the PC:
 
     python3 prof/report.py build-turbo-O3-prof/kek kek-prof.bin work/<toolchain>/bin
+
+
+Changes and why
+===============
+
+The port
+--------
+
+* **Fully static binary against musl** (Bootlin armv7-eabihf musl toolchain). Luckfox ships two images: Buildroot with
+  uClibc and Ubuntu 22.04 with glibc, and neither has a package manager set up for ncurses/jansson development. A static
+  musl binary runs on both and needs nothing on the board. The toolchain is a download, so building needs no root.
+* **ncurses built with `-std=gnu17`.** GCC 15 compiles C as C23 by default, where `bool` is a keyword. The configure
+  script of ncurses 6.5 then concludes that C has its own `bool` and writes a `curses.h` that defines `bool` as
+  `unsigned char` for C++ as well, which breaks every C++20 header. With gnu17 configure takes the normal path.
+* **Wide-character ncurses, with `ncurses.pc`/`panel.pc` aliases.** The sources include `<ncursesw/ncurses.h>`, but
+  CMakeLists.txt asks pkg-config for `ncurses` and `panel`.
+* **`-L<sysroot>/lib` in the linker flags.** CMakeLists.txt links `${PANEL_LIBRARIES}` etc., which are bare library
+  names without a path.
+* **`-Wno-psabi`.** Only silences GCC's notes about an ABI change in GCC 7.1, which do not matter for a static binary.
+* **`-S 512` in all examples.** The Linux build defaults to 248 KB of PDP-11 memory; pdp11_os then hangs right after
+  "root:" (36 KB free). The ESP32 builds use 4 MB.
+* **Console over `-c <port>` and `adb forward`.** The board is usually only connected by USB (eth0 unplugged, no WiFi
+  on the Pico Plus). kek run in an interactive `adb shell` showed no output, and the RNDIS address did not answer on the
+  test PC, so the TCP console tunnelled through adb is the dependable way in.
+* **Stop kek with `kill -9` before starting a new one.** A SIGTERM'd kek sometimes stays alive and keeps the console
+  port, and a new kek then cannot listen on it.
+
+The profiler (prof/)
+--------------------
+
+* **Own sampler instead of perf**: the Luckfox kernel is built without perf events.
+* **It interrupts only the busiest thread (tgkill), from a helper thread.** A process-wide timer signal (setitimer,
+  timer_create) lands on any thread, including the console and TCP threads, interrupts their poll()/accept() and the
+  console stopped working. The emulated CPU thread makes no blocking calls, so signalling only it is harmless.
+* **Controlled with a file (`$KEK_PROF_OUT.ctl`), not with a signal**, for the same reason; sampling only starts at
+  "reset", as during start-up the main thread is busiest and does blocking calls.
+* **A 2 kHz hrtimer (clock_nanosleep) instead of ITIMER_PROF**: the latter ticks at the kernel HZ (100 Hz), too few
+  samples for a 10 s benchmark.
+* **build.sh relinks every `KEK_PROF=1` build**: the sampler object is passed as a linker flag, which CMake does not see
+  as a dependency, so a changed sampler was otherwise not linked in.
+
+Performance
+-----------
+
+Measured with the benchmark from https://vanheusden.com/emulation/PDP-11/benchmark/ (loop count in 10 seconds,
+higher is better; % is relative to the real PDP-11/70 listed there), on a Luckfox Pico Plus (one Cortex-A7 at
+1.1 GHz). Test 1 is "without MMU", test 2 "with MMU". Each row includes the ones above it.
+
+| step                                                     | without MMU     | with MMU        |
+|----------------------------------------------------------|-----------------|-----------------|
+| upstream build flags (-O2, logging in)                   | 0x11dd8 (151 %) | 0x08299 (139 %) |
+| TURBO (logging compiled out), -O3                        | 0x13829 (165 %) | 0x093c8 (157 %) |
+| relaxed load of the stop event                           | 0x143bb (171 %) | 0x098e8 (162 %) |
+| inline MMU-off translation                               | 0x161d7 (187 %) | 0x09ec2 (169 %) |
+| inline read_word/write_word, MMR3 only for D-space       | 0x16b80 (192 %) | 0x0a226 (172 %) |
+| console terminal first in read_IO, inline RAM read/write | 0x186b0 (206 %) | 0x0acff (184 %) |
+| cpu::run_until() instead of step() per instruction       | 0x1b80a (232 %) | 0x0bf65 (203 %) |
+
+How: the profiler above, run on the board during both tests (~64000 samples each), then the hottest functions and
+source lines examined and, where needed, the disassembly. Each change was measured on its own; run-to-run noise was
+about 0.5 %. The changes are generic C++ and apply to every target, but the numbers are from the Luckfox only.
+
+What was changed, and why, in order of effect:
+
+* **cpu::run_until() (+13 % / +11 %).** *Why:* the emulation thread called cpu::step() once per instruction, and
+  step() contains a try block, so every call pushed and popped all callee-saved registers and set up a frame: the
+  profile showed ~8 % of all time on step()'s first and last line, more than most instructions take. *What:* step() is
+  split into step_interrupts() and step_instruction() (both always_inline); run_until() runs them in a loop inside one
+  try. A trap leaves the try, is handled exactly as in step(), and the loop goes back in. step() itself is unchanged and
+  still used by the debugger and the tests. One difference: an exception from the interrupt check is caught instead of
+  ending the emulation thread.
+* **Inline MMU-off translation (+9 % / +4 %).** *Why:* mmu::calculate_physical_address() was an out-of-line call for
+  every memory access, even with relocation off, where the answer is simply the virtual address: ~10 % of the time in
+  test 1. *What:* the off case (physical = virtual, page index = a >> 13) is inline in mmu.h; the translation moved to
+  calculate_physical_address_mapped().
+* **Inline RAM fast path in bus::read()/bus::write() (+6 %, together with the next item).** *Why:* both were out of
+  line, and their entry and exit alone (bus.cpp lines 591 and 624 in the profile) took ~14 % of the time. *What:* the
+  common case, an aligned access to RAM, is inline in bus.h; I/O page, beyond-RAM and odd addresses go to
+  read_slow()/write_slow(), which get the already translated address, so the MMU checks (which can trap) run only once.
+  read_word()/write_word() are inline too, and MMR3 is read only when D-space is asked for.
+* **Console terminal first in bus::read_IO().** *Why:* a temporary counter showed that all I/O-page reads in the
+  benchmark are to 0177560, the console receiver status: the program polls for a key on every loop pass, and that read
+  walked ~30 address comparisons before reaching the terminal. *What:* the terminal is checked right after the
+  odd-address trap; nothing else in read_IO() covers 0177560-0177567.
+* **Relaxed load of the stop event (+3.6 %).** *Why:* `while(event == EVENT_NONE) c->step();` reads a std::atomic with
+  the default seq_cst order, which GCC emits as `dmb ish; ldr; dmb ish` on ARMv7: two full memory barriers per emulated
+  instruction (seen in the disassembly). *What:* a relaxed load (load_relaxed_p()); the loop only has to notice a stop
+  request eventually. It now lives in run_until().
+* **TURBO and -O3 (+9 % / +13 %).** *Why:* every DOLOG() call still tests the log mask at run time, and -O2 is the
+  RelWithDebInfo default. *What:* build switches only (`KEK_TURBO=1 KEK_OPT=-O3`); TURBO means no -l/-L logging.
+* **Lock-free my_threadsafe_queue::is_empty().** *Why:* the profile showed poll_char() taking the queue mutex on every
+  read of the console receiver status. *What:* an atomic copy of the queue size, written under the lock. No measurable
+  effect in the benchmark (that polling turned out to be cheap); kept because it costs nothing.
+
+Tried and dropped:
+
+* **Polling the DZ11/DC11 lines every 100 ms instead of 10 ms when none is connected.** It was consistently ~4 %
+  *slower* in alternating runs, presumably the cpufreq governor (`ondemand`) or the scheduler reacting to fewer
+  wake-ups; not investigated further.
+* **NEON.** The emulator executes one dependent PDP-11 instruction at a time; there is no data parallelism to use.
+  The compiler is already allowed to use NEON where it can (`-mfpu=neon-vfpv4`).
+
+Checked: pdp11_os boots to login; a UNIX V7 session from work/werkend-mu (boot, `ls -l /bin | wc`, `tr`, compiling
+and running a small C program, `sum /unix`) gives the same output with and without the run_until()/inline changes.
+
+Where the time goes now: instruction decode and operand handling (step_instruction(), getGAM(), putGAM(), the
+*_operand_instructions() handlers) ~70 %, the inlined memory accesses ~9 %. The next step would be a different
+decoder, e.g. a table of handlers indexed by opcode instead of a chain of handlers that each decode the instruction
+again.

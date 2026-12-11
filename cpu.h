@@ -134,11 +134,12 @@ public:
 
 	void     reset();
 	bool     step ();
-	// the same as calling step() until *stop_event is set, without setting up a call and an
-	// exception frame for every instruction
+	// Same effect as "while(*stop_event == EVENT_NONE) step();", but the loop and the try are
+	// hoisted out of the per-instruction path: see cpu.cpp.
 	void     run_until(kek_event_t *const stop_event);
-	void     step_interrupts ();  // the parts of step(), for step() and run_until()
-	bool     step_instruction();
+	// The two halves of step(), shared by step() and run_until().
+	void     step_interrupts ();  // count the instruction, take a pending interrupt or trap
+	bool     step_instruction();  // fetch, decode, execute; throws an int on a trap
 
 	uint64_t get_instructions_executed_count() const { return instructions_executed; }
 	uint32_t calc_instruction_duration(const uint16_t pc) const;  // nanoseconds

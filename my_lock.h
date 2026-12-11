@@ -57,8 +57,10 @@ private:
 	std::deque<T>             q;
         std::condition_variable   cv;
         mutable std::mutex        l;
-	// mirrors q.size() (updated under l) so is_empty() needs no lock: it is polled
-	// for every read of the console receiver status register
+	// Copy of q.size(), written under l after every change of q, so that is_empty() can read it
+	// without taking l. is_empty() is the console's poll_char(), called for every read of the
+	// receiver status register, i.e. at the rate the guest polls the keyboard. Any new member
+	// that changes q must update n as well.
 	std::atomic<size_t>       n { 0 };
 #endif
 

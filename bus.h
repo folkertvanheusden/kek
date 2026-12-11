@@ -154,9 +154,17 @@ public:
 	deqna  *getDEQNA()  { return deqna_;  }
 	deuna  *getDEUNA()  { return deuna_;  }
 
+	// Everything read() does not do inline: I/O page, address beyond the end of RAM, odd word
+	// address. Takes the already translated address, as translating again could trap twice.
 	uint16_t read_slow(const uint16_t addr_in, const word_mode_t word_mode, const int run_mode, const d_i_space_t space, const uint32_t m_offset, const int page_index);
-	// inline: most reads are aligned RAM accesses, the rest (I/O, traps) goes to read_slow()
+
+	// Every CPU data and instruction fetch comes through here, so it is inline with only the
+	// common case in it: an aligned access to RAM. Out of line, saving and restoring registers
+	// on entry and exit alone took ~14 % of the run time on a Cortex-A7. Keep the inline part
+	// small; anything rare belongs in read_slow(). It must behave exactly like read_slow()
+	// would for the same access (same page-accessed bit, same logging).
 	uint16_t read(const uint16_t addr_in, const word_mode_t word_mode, const int run_mode, const d_i_space_t space_in = i_space) {
+		// D-space only matters when asked for: i_space callers skip reading MMR3
 		auto space = space_in != i_space && mmu_->get_use_data_space(run_mode) ? space_in : i_space;
 		const auto [ m_offset, page_index ] = mmu_->calculate_physical_address(run_mode, addr_in, false, space);
 
@@ -180,8 +188,10 @@ public:
 	uint16_t read_physical(const uint32_t a);
 	uint16_t read_physical_byte(const uint32_t a);
 
+	// Counterpart of read_slow() for writes.
 	bool     write_slow(const uint16_t addr_in, const word_mode_t word_mode, const uint16_t value, const d_i_space_t space, const uint32_t m_offset, const int page_index);
-	// inline: most writes are aligned RAM accesses, the rest (I/O, traps) goes to write_slow()
+
+	// Inline for the same reason as read(); returns false for RAM (no I/O side effect).
 	bool     write(const uint16_t addr_in, const word_mode_t word_mode, const uint16_t value, const int run_mode, const d_i_space_t space_in = i_space) {
 		auto space = space_in != i_space && mmu_->get_use_data_space(run_mode) ? space_in : i_space;
 		const auto [ m_offset, page_index ] = mmu_->calculate_physical_address(run_mode, addr_in, true, space);

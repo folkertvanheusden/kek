@@ -109,8 +109,14 @@ public:
 
 	memory_addresses_t            calculate_physical_address(const int run_mode, const uint16_t a) const;
 	std::pair<trap_action_t, int> get_trap_action(const int page_index, const bool is_write);
+	// Translation with the MMU on (or a write in maintenance mode); may trap.
 	std::pair<uint32_t, int>      calculate_physical_address_mapped(const int run_mode, const uint16_t a, const bool is_write, const d_i_space_t space);
-	// inline so that the common "MMU off" case costs only a test of MMR0
+
+	// Virtual -> physical for every memory access. Inline on purpose: with relocation off
+	// (MMR0 bit 0 clear, not a maintenance-mode write) the result is the 16-bit address itself
+	// plus the kernel I-space page index a >> 13, and that must cost no more than a test of MMR0.
+	// Out of line it was a call per access, ~10 % of the run time with the MMU off on a
+	// Cortex-A7. The mapped case stays out of line to keep the inlined code small.
 	std::pair<uint32_t, int>      calculate_physical_address(const int run_mode, const uint16_t a, const bool is_write, const d_i_space_t space) {
 		if (is_enabled() || (is_write && (MMR0 & (1 << 8 /* maintenance check */)))) [[unlikely]]
 			return calculate_physical_address_mapped(run_mode, a, is_write, space);

@@ -423,27 +423,25 @@ HOTCODE void mmu::verify_page_length(const uint16_t virt_addr, const ppi_t page_
 	}
 }
 
+// The relocating half of calculate_physical_address() (see mmu.h); only called with the MMU on
+// or for a write in maintenance mode.
 HOTCODE std::pair<uint32_t, int> mmu::calculate_physical_address_mapped(const int run_mode, const uint16_t a, const bool is_write, const d_i_space_t space)
 {
-	{
-		uint16_t p_offset   = a & 8191;  // page offset
-		uint8_t  apf        = a >> 13;  // active page field
-		ppi_t    page_index = calc_par_pdr_index(run_mode, space, apf);
+	uint16_t p_offset   = a & 8191;  // page offset
+	uint8_t  apf        = a >> 13;  // active page field
+	ppi_t    page_index = calc_par_pdr_index(run_mode, space, apf);
 
-		uint32_t m_offset   = get_physical_memory_offset(page_index);
-		m_offset += p_offset;
+	uint32_t m_offset   = get_physical_memory_offset(page_index);
+	m_offset += p_offset;
 
-		if ((getMMR3() & 16) == 0)  // off is 18bit
-			m_offset &= 0x3ffff;
+	if ((getMMR3() & 16) == 0)  // off is 18bit
+		m_offset &= 0x3ffff;
 
-		verify_page_access(page_index, is_write);
+	verify_page_access(page_index, is_write);
 
-		verify_page_length(a, page_index);
+	verify_page_length(a, page_index);
 
-		return { m_offset, page_index };
-	}
-
-	return { a, a >> 13 };
+	return { m_offset, page_index };
 }
 
 #if IS_POSIX

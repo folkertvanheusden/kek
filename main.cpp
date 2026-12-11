@@ -816,8 +816,7 @@ int main(int argc, char *argv[])
 				*running = true;
 
 				cpu *const c = b->getCpu();
-				// checks the event with a relaxed load: on ARM the default (seq_cst) load
-				// puts two memory barriers around every instruction
+				// not a step() per instruction: see cpu::run_until()
 				c->run_until(&event);
 
 				*running = false;

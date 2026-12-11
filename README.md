@@ -176,6 +176,18 @@ The PICO2W version needs platformio to be build.
 Then copy PICO2W/.pio/build/BUILD\_FOR\_PICO2W/firmware.uf2 to the PICO.
 
 
+Luckfox Pico
+------------
+Runs the Linux build on a Luckfox Pico (Plus, Mini, Pro, Max; Rockchip RV1103/RV1106, Cortex-A7), cross-compiled as a
+static binary from an x86-64 PC:
+
+    cd LUCKFOX
+    KEK_TURBO=1 KEK_OPT=-O3 ./build.sh
+    ./deploy.sh
+
+See LUCKFOX/README.md for running it and for the profiler.
+
+
 Changelog
 ---------
 
@@ -221,6 +233,22 @@ telnet, DECnet loop and an X program over DECnet.
 
 Known limitation: on the ESP32 over VXLAN, received frames larger than 1464 bytes are lost. They arrive as IP fragments
 and the prebuilt Arduino network stack does not reassemble those (CONFIG_LWIP_IP4_REASSEMBLY is off).
+
+
+Performance
+-----------
+
+Profiled on a Luckfox Pico Plus (Cortex-A7): the emulator is now about 1.5 times as fast as with the upstream build
+flags (benchmark: 151 % -> 232 % of a real PDP-11/70 without MMU, 139 % -> 203 % with MMU). The changes are generic and
+apply to all targets:
+
+* cpu::run_until(): the run loop no longer calls step() (with its try block) for every instruction.
+* The MMU-off address translation and aligned RAM reads/writes are inline; the rare cases stay out of line.
+* bus::read_IO() checks the console terminal first, as software polls its status register constantly.
+* The stop event is read with a relaxed load: the default one put two memory barriers around every instruction on ARM.
+* The console input queue answers is_empty() without taking its mutex.
+
+What was changed, why, the measurements per step and what was tried and dropped: see LUCKFOX/README.md.
 
 
 more info
