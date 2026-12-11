@@ -385,10 +385,10 @@ static std::optional<int> find_port_for_rpc_service(const std::string & server, 
 	auto encapsulated = encapsulate_rpc_msg(reinterpret_cast<const rpc_msg *>(&msg), sizeof(msg) / 4, reinterpret_cast<uint32_t *>(&map), sizeof(map) / 4);
 	auto rmsg         = exchange_message(server, 111, xid, encapsulated);
 	if (rmsg.first == nullptr)
-		return { };
+		return std::nullopt;
 	if (rmsg.second != 7) {
 		DOLOG(log_ss::LS_BLINKEN, "message invalid size (%d)", rmsg.second);
-		return { };
+		return std::nullopt;
 	}
 
 	int port = ntohl(rmsg.first->rbody.areply.reply_data);
@@ -421,12 +421,12 @@ static std::optional<std::string> get_blinkenlight_info(const std::string & serv
 	auto encapsulated = encapsulate_rpc_msg(reinterpret_cast<const rpc_msg *>(&msg), sizeof(msg) / 4);
 	auto rmsg         = exchange_message(server, port, xid, encapsulated);
 	if (rmsg.first == nullptr)
-		return { };
+		return std::nullopt;
 	const rpc_blinkenlight_api_getinfo_res *data = reinterpret_cast<const rpc_blinkenlight_api_getinfo_res *>(&rmsg.first->rbody.areply.reply_data);
 	if (ntohl(data->error_code)) {
 		DOLOG(log_ss::LS_BLINKEN, "GETINFO returned error (%d)", ntohl(data->error_code));
 		free_rpc_msg_reply(rmsg.first);
-		return { };
+		return std::nullopt;
 	}
 
 	// this will fail/crash when the blinkenlight-server returns an invalid length
@@ -467,7 +467,7 @@ static std::optional<std::map<std::string, control_counts> > get_blinkenlight_pa
 		auto encapsulated = encapsulate_rpc_msg(reinterpret_cast<const rpc_msg *>(&msg), sizeof(msg) / 4, payload.data(), payload.size());
 		auto rmsg         = exchange_message(server, port, xid, encapsulated);
 		if (rmsg.first == nullptr)
-			return { };
+			return std::nullopt;
 		uint32_t their_rc = ntohl(rmsg.first->rbody.areply.reply_data);
 		if (their_rc) {
 			free_rpc_msg_reply(rmsg.first);
@@ -514,12 +514,12 @@ static std::optional<std::pair<std::string, control_info> > get_blinkenlight_con
 	auto encapsulated = encapsulate_rpc_msg(reinterpret_cast<const rpc_msg *>(&msg), sizeof(msg) / 4, payload.data(), payload.size());
 	auto rmsg         = exchange_message(server, port, xid, encapsulated);
 	if (rmsg.first == nullptr)
-		return { };
+		return std::nullopt;
 	uint32_t their_rc = ntohl(rmsg.first->rbody.areply.reply_data);
 	if (their_rc) {
 		DOLOG(log_ss::LS_BLINKEN, "GETCONTROLINFO error: %u", their_rc);
 		free_rpc_msg_reply(rmsg.first);
-		return { };
+		return std::nullopt;
 	}
 
 	auto     name_p    = get_string_and_offset(&rmsg.first->rbody.areply.reply_data + 1);
@@ -614,7 +614,7 @@ static bool set_blinkenlight_controls(const std::string & server, const int port
 	auto encapsulated = encapsulate_rpc_msg(reinterpret_cast<const rpc_msg *>(&msg), sizeof(msg) / 4, control_stream.data(), control_stream.size());
 	auto rmsg         = exchange_message(server, port, xid, encapsulated);
 	if (rmsg.first == nullptr)
-		return { };
+		return false;
 	uint32_t their_rc = ntohl(rmsg.first->rbody.areply.reply_data);
 	if (their_rc)
 		DOLOG(log_ss::LS_BLINKEN, "SETCONTROLVALUES error: %u", their_rc);

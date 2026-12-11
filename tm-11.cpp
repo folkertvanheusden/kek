@@ -147,7 +147,7 @@ std::optional<unsigned> tm_11::find_data_record_forward()
 
 	DOLOG(log_ss::LS_TAPE, "TM-11 seek error");
 
-	return { };
+	return std::nullopt;
 }
 
 std::optional<unsigned> tm_11::find_data_record_backward()
@@ -180,7 +180,7 @@ std::optional<unsigned> tm_11::find_data_record_backward()
 
 	DOLOG(log_ss::LS_TAPE, "TM-11 seek error");
 
-	return { };
+	return std::nullopt;
 }
 
 bool tm_11::skip_trailer_forward()

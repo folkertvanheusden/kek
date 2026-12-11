@@ -21,12 +21,12 @@ std::optional<std::string> breakpoint_instruction::is_triggered() const
 	uint16_t cur_pc    = b->getCpu()->getPC();
 	auto     cur_instr = b->peek_word(b->getCpu()->getPSW_runmode(), cur_pc);
 	if (cur_instr.has_value() == false)
-		return { };
+		return std::nullopt;
 
 	if ((cur_instr.value() & mask) == instruction)
 		return format("instr[%06o]=%06o", mask, cur_instr.value());
 
-	return { };
+	return std::nullopt;
 }
 
 std::pair<breakpoint_instruction *, std::optional<std::string> > breakpoint_instruction::parse(bus *const b, const std::string & in, const bp_action action)

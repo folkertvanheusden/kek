@@ -121,13 +121,13 @@ FLASHMEM std::optional<uint16_t> load_tape(bus *const b, const std::string & fil
 	if (!fh.open(file.c_str(), O_RDONLY)) {
 		DOLOG(log_ss::LS_GENERIC, "Cannot open %s", file.c_str());
 		cnsl->put_string_lf(format("Cannot open %s: %x", file.c_str(), fh.getError()));
-		return { };
+		return std::nullopt;
 	}
 #else
 	FILE *fh = fopen(file.c_str(), "rb");
 	if (!fh) {
 		DOLOG(log_ss::LS_GENERIC, "Cannot open %s", file.c_str());
-		return { };
+		return std::nullopt;
 	}
 #endif
 

@@ -137,7 +137,7 @@ int run_cpu_validation(console *const cnsl, const std::string & filename)
 	json_error_t error { };
 	json_t      *doc = json_load_file(filename.c_str(), 0, &error);
 	if (!doc)
-		return { };
+		return 0;
 
 	int n_tests                = 0;
 	int total_error_count      = 0;

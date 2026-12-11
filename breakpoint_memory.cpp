@@ -25,7 +25,7 @@ std::optional<std::string> breakpoint_memory::is_triggered() const
 	if (is_virtual) {
 		auto temp = b->peek_word(b->getCpu()->getPSW_runmode(), addr);
 		if (temp.has_value() == false)
-			return { };
+			return std::nullopt;
 
 		v = temp.value();
 	}
@@ -35,7 +35,7 @@ std::optional<std::string> breakpoint_memory::is_triggered() const
 
 	auto     it = values.find(v);
 	if (it == values.end())
-		return { };
+		return std::nullopt;
 
 	return format("MEM%c%c[%08o]=%06o", word_mode == wm_byte ? 'B' : 'W', is_virtual ? 'V' : 'P', addr, v);
 }

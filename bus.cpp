@@ -945,10 +945,10 @@ std::optional<uint16_t> bus::peek_word(const int run_mode, const uint16_t a)
 
 	uint32_t io_base  = mmu_->get_io_base();
 	if (meta.physical_instruction >= io_base)
-		return { };
+		return std::nullopt;
 
 	if (meta.physical_instruction >= m->get_memory_size())
-		return { };
+		return std::nullopt;
 
 	return m->read_word(meta.physical_instruction);
 }

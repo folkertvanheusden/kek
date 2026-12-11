@@ -94,17 +94,17 @@ FLASHMEM std::optional<disk_backend *> select_nbd_server(console *const cnsl)
 
 	std::string hostname = cnsl->read_line("Enter hostname (or empty to abort): ");
 	if (hostname.empty())
-		return { };
+		return std::nullopt;
 
 	std::string port_str = cnsl->read_line("Enter port number (or empty to abort): ");
 	if (port_str.empty())
-		return { };
+		return std::nullopt;
 
 	disk_backend *d = new disk_backend_nbd(hostname, std::stoi(port_str));
 	if (d->begin(false) == false) {
 		cnsl->put_string_lf("Cannot initialize NBD client");
 		delete d;
-		return { };
+		return std::nullopt;
 	}
 
 	return d;
@@ -183,7 +183,7 @@ FLASHMEM std::optional<std::string> select_host_file(console *const cnsl)
 		std::string selected_file = cnsl->read_line("Enter filename (\"dir\" for listing or empty to abort): ");
 
 		if (selected_file.empty())
-			return { };
+			return std::nullopt;
 
 		if (selected_file != "dir") {
 			cnsl->put_string("Opening file: ");
@@ -240,7 +240,7 @@ FLASHMEM std::optional<disk_backend *> select_disk_file(console *const cnsl)
 		return { temp };
 	}
 
-	return { };
+	return std::nullopt;
 }
 
 FLASHMEM int wait_for_key(const std::string & title, console *const cnsl, const std::vector<char> & allowed)
@@ -359,7 +359,7 @@ FLASHMEM std::optional<disk_backend *> select_disk_backend(console *const cnsl)
 {
 	int ch = wait_for_key("1. local disk, 2. network disk (NBD), 9. abort", cnsl, { '1', '2', '9' });
 	if (ch == '9')
-		return { };
+		return std::nullopt;
 
 	if (ch == '1')
 		return select_disk_file(cnsl);
@@ -370,7 +370,7 @@ FLASHMEM std::optional<disk_backend *> select_disk_backend(console *const cnsl)
 		cnsl->put_string_lf("Please configure network first (cfgnet)");
 	}
 
-	return { };
+	return std::nullopt;
 }
 
 FLASHMEM void add_new_rk05(bus *const b, console *const cnsl)
@@ -1758,7 +1758,7 @@ std::optional<std::string> explode(console *const cnsl, const std::string & in)
 		}
 	}
 
-	return { };
+	return std::nullopt;
 }
 
 FLASHMEM cmd_rc cmd_help(console *const cnsl, const std::vector<std::string> &, bus *const, cpu *const, debugger_state *const, kek_event_t *const)

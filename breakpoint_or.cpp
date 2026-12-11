@@ -22,7 +22,7 @@ std::optional<std::string> breakpoint_or::is_triggered() const
 			return rc;
 	}
 
-	return { };
+	return std::nullopt;
 }
 
 std::string breakpoint_or::emit() const

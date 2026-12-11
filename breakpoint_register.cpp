@@ -68,7 +68,7 @@ std::optional<std::string> breakpoint_register::is_triggered() const
 
 	auto     it = values.find(v);
 	if (it == values.end())
-		return { };
+		return std::nullopt;
 
 	return get_name(hwreg_t(register_nr)) + "=" + format("%06o", v);
 }
