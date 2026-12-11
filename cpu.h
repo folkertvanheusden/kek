@@ -134,6 +134,11 @@ public:
 
 	void     reset();
 	bool     step ();
+	// the same as calling step() until *stop_event is set, without setting up a call and an
+	// exception frame for every instruction
+	void     run_until(kek_event_t *const stop_event);
+	void     step_interrupts ();  // the parts of step(), for step() and run_until()
+	bool     step_instruction();
 
 	uint64_t get_instructions_executed_count() const { return instructions_executed; }
 	uint32_t calc_instruction_duration(const uint16_t pc) const;  // nanoseconds

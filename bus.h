@@ -15,6 +15,7 @@
 #include "device.h"
 #include "dc11.h"
 #include "dz11.h"
+#include "log.h"
 #include "mmu.h"
 #include "rk05.h"
 #include "rl02.h"
@@ -153,7 +154,21 @@ public:
 	deqna  *getDEQNA()  { return deqna_;  }
 	deuna  *getDEUNA()  { return deuna_;  }
 
-	uint16_t read(const uint16_t a, const word_mode_t word_mode, const int run_mode, const d_i_space_t s = i_space);
+	uint16_t read_slow(const uint16_t addr_in, const word_mode_t word_mode, const int run_mode, const d_i_space_t space, const uint32_t m_offset, const int page_index);
+	// inline: most reads are aligned RAM accesses, the rest (I/O, traps) goes to read_slow()
+	uint16_t read(const uint16_t addr_in, const word_mode_t word_mode, const int run_mode, const d_i_space_t space_in = i_space) {
+		auto space = space_in != i_space && mmu_->get_use_data_space(run_mode) ? space_in : i_space;
+		const auto [ m_offset, page_index ] = mmu_->calculate_physical_address(run_mode, addr_in, false, space);
+
+		if (m_offset < mmu_->get_io_base() && m_offset < m->get_memory_size() && (word_mode == wm_byte || (m_offset & 1) == 0)) [[likely]] {
+			mmu_->set_page_accessed(page_index);
+			uint16_t temp = word_mode == wm_byte ? m->read_byte(m_offset) : m->read_word(m_offset);
+			DOLOG(log_ss::LS_BUS, "READ from %06o/%07o %c %c: %06o (%d)", addr_in, m_offset, space == d_space ? 'D' : 'I', word_mode == wm_byte ? 'B' : 'W', temp, run_mode);
+			return temp;
+		}
+
+		return read_slow(addr_in, word_mode, run_mode, space, m_offset, page_index);
+	}
 	uint8_t  read_byte(const uint16_t a) override { return read(a, wm_byte, c->getPSW_runmode()); }
 	uint16_t read_word(const uint16_t a, const d_i_space_t s) { return read(a, wm_word, c->getPSW_runmode(), s); }
 	uint16_t read_word(const uint16_t a) override { return read_word(a, i_space); }
@@ -165,7 +180,24 @@ public:
 	uint16_t read_physical(const uint32_t a);
 	uint16_t read_physical_byte(const uint32_t a);
 
-	bool     write(const uint16_t a, const word_mode_t word_mode, const uint16_t value, const int run_mode, const d_i_space_t s = i_space);
+	bool     write_slow(const uint16_t addr_in, const word_mode_t word_mode, const uint16_t value, const d_i_space_t space, const uint32_t m_offset, const int page_index);
+	// inline: most writes are aligned RAM accesses, the rest (I/O, traps) goes to write_slow()
+	bool     write(const uint16_t addr_in, const word_mode_t word_mode, const uint16_t value, const int run_mode, const d_i_space_t space_in = i_space) {
+		auto space = space_in != i_space && mmu_->get_use_data_space(run_mode) ? space_in : i_space;
+		const auto [ m_offset, page_index ] = mmu_->calculate_physical_address(run_mode, addr_in, true, space);
+
+		if (m_offset < mmu_->get_io_base() && m_offset < m->get_memory_size() && (word_mode == wm_byte || (m_offset & 1) == 0)) [[likely]] {
+			DOLOG(log_ss::LS_BUS, "WRITE to %06o/%07o %c %c: %06o", addr_in, m_offset, space == d_space ? 'D' : 'I', word_mode == wm_byte ? 'B' : 'W', value);
+			mmu_->set_page_written_to(page_index);
+			if (word_mode == wm_byte)
+				m->write_byte(m_offset, value);
+			else
+				m->write_word(m_offset, value);
+			return false;
+		}
+
+		return write_slow(addr_in, word_mode, value, space, m_offset, page_index);
+	}
 	void     write_unibus_byte(const uint32_t a, const uint8_t value);
 	void     write_byte(const uint16_t a, const uint8_t value) override { write(a, wm_byte, value, c->getPSW_runmode()); }
 	void     write_word(const uint16_t a, const uint16_t value, const d_i_space_t s) { write(a, wm_word, value, c->getPSW_runmode(), s); }

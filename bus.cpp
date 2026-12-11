@@ -331,6 +331,10 @@ uint16_t bus::read_IO(const uint16_t a, const word_mode_t word_mode, const int, 
 		return 0;
 	}
 
+	// the console terminal is polled a lot (e.g. for a key press), so look for it first
+	if (tty_ && a >= PDP11TTY_BASE && a < PDP11TTY_END)
+		return word_mode == wm_byte ? tty_->read_byte(a) : tty_->read_word(a);
+
 	if (a == ADDR_CPU_ERR) { // cpu error register
 		uint16_t temp = mmu_->getCPUERR();
 		DOLOG(log_ss::LS_BUS_IO, "READ-I/O CPU error: %03o", temp);
@@ -515,8 +519,6 @@ uint16_t bus::read_IO(const uint16_t a, const word_mode_t word_mode, const int, 
 	if (rl02_ && a >= RL02_BASE && a < RL02_END)
 		return word_mode == wm_byte ? rl02_->read_byte(a) : rl02_->read_word(a);
 
-	if (tty_ && a >= PDP11TTY_BASE && a < PDP11TTY_END)
-		return word_mode == wm_byte ? tty_->read_byte(a) : tty_->read_word(a);
 
 	if (dc11_ && a >= DC11_BASE && a < DC11_END)
 		return word_mode == wm_byte ? dc11_->read_byte(a) : dc11_->read_word(a);
@@ -587,11 +589,9 @@ HOTCODE void bus::verify_pointer_bounds(const uint32_t m_offset, const int page_
 	}
 }
 
-HOTCODE uint16_t bus::read(const uint16_t addr_in, const word_mode_t word_mode, const int run_mode, const d_i_space_t space_in)
+// everything but an aligned access to RAM: see bus::read() in bus.h
+uint16_t bus::read_slow(const uint16_t addr_in, const word_mode_t word_mode, const int run_mode, const d_i_space_t space, const uint32_t m_offset, const int page_index)
 {
-	auto     space    = space_in != i_space && mmu_->get_use_data_space(run_mode) ? space_in : i_space;
-	const auto [ m_offset, page_index ] = mmu_->calculate_physical_address(run_mode, addr_in, false, space);
-
 	uint32_t io_base  = mmu_->get_io_base();
 	bool     is_io    = m_offset >= io_base;
 	int      apf      = addr_in >> 13;
@@ -879,12 +879,10 @@ bool bus::write_IO(const uint16_t a, const word_mode_t word_mode, const int page
 	throw 9;
 }
 
-HOTCODE bool bus::write(const uint16_t addr_in, const word_mode_t word_mode, const uint16_t value, const int run_mode, const d_i_space_t space_in)
+// everything but an aligned write to RAM: see bus::write() in bus.h
+bool bus::write_slow(const uint16_t addr_in, const word_mode_t word_mode, const uint16_t value, const d_i_space_t space, const uint32_t m_offset, const int page_index)
 {
 	const uint8_t apf        = addr_in >> 13; // active page field
-	auto          space      = space_in != i_space && mmu_->get_use_data_space(run_mode) ? space_in : i_space;
-	const auto [ m_offset, page_index ] = mmu_->calculate_physical_address(run_mode, addr_in, true, space);
-
 	uint32_t      io_base    = mmu_->get_io_base();
 	bool          is_io      = m_offset >= io_base;
 

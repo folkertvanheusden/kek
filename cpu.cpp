@@ -2733,7 +2733,8 @@ std::unordered_map<std::string, std::vector<std::string> > cpu::disassemble(cons
 	return out;
 }
 
-HOTCODE bool cpu::step()
+// always_inline: step() and run_until() each get their own copy
+HOTCODE __attribute__((always_inline)) inline void cpu::step_interrupts()
 {
 	instructions_executed++;
 
@@ -2753,27 +2754,68 @@ HOTCODE bool cpu::step()
 
 		execute_any_pending_interrupt();
 	}
+}
+
+// may throw (a trap during the instruction)
+HOTCODE __attribute__((always_inline)) inline bool cpu::step_instruction()
+{
+	mmu_->MMRStartInstruction(pc);
+	uint16_t instr = b->read_word(pc);
+	add_register(7, 2);
+
+	if ((instr & 0170000) == 0170000) {
+		floating_point_instruction(instr);
+		return true;
+	}
+
+	if (double_operand_instructions(instr) || conditional_branch_instructions(instr) || condition_code_operations(instr) || misc_operations(instr)) {
+		return true;
+	}
+
+	DOLOG(log_ss::LS_CPU, "UNHANDLED instruction %06o @ %06o", instr, pc - 2);
+
+	trap(010);  // reserved instruction
+
+	return false;
+}
+
+HOTCODE bool cpu::step()
+{
+	step_interrupts();
 
 	try {
-		mmu_->MMRStartInstruction(pc);
-		uint16_t instr = b->read_word(pc);
-		add_register(7, 2);
-
-		if (double_operand_instructions(instr) || conditional_branch_instructions(instr) || condition_code_operations(instr) || misc_operations(instr)) {
-			return true;
-		}
-
-		DOLOG(log_ss::LS_CPU, "UNHANDLED instruction %06o @ %06o", instr, pc - 2);
-
-		trap(010);  // floating point nog niet geimplementeerd
-
-		return false;
+		return step_instruction();
 	}
 	catch(const int exception_nr) {
 		DOLOG(log_ss::LS_TRACE, "trap during execution of command (%d)", exception_nr);
 	}
 
 	return true;
+}
+
+HOTCODE void cpu::run_until(kek_event_t *const stop_event)
+{
+	while(load_relaxed_p(stop_event) == EVENT_NONE) {
+		// the interrupt check is outside the try, as in step()
+		step_interrupts();
+
+		try {
+			step_instruction();
+
+			// the common path: no trap, so stay inside this try. Unlike in step(), an exception
+			// from step_interrupts() is caught here instead of ending the emulation thread.
+			while(load_relaxed_p(stop_event) == EVENT_NONE) {
+				step_interrupts();
+				step_instruction();
+			}
+		}
+		catch(const int exception_nr) {
+			DOLOG(log_ss::LS_TRACE, "trap during execution of command (%d)", exception_nr);
+
+			if (fp.trap_pending)
+				any_queued_interrupts = true;
+		}
+	}
 }
 
 #if IS_POSIX

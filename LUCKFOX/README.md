@@ -73,12 +73,12 @@ Benchmark (iterations in 10 s, see https://vanheusden.com/emulation/PDP-11/bench
 |-------------------------------|------------------|------------------|
 | plain (-O2)                   | 0x11dd8 (151 %)  | 0x08299 (139 %)  |
 | TURBO, -O3                    | 0x13829 (165 %)  | 0x093c8 (157 %)  |
-| TURBO, -O3, with this branch  | 0x16ac3 (192 %)  | 0x0a2b0 (173 %)  |
+| TURBO, -O3, with this branch  | 0x1b80a (232 %)  | 0x0bf65 (203 %)  |
 
 Percentages are relative to the PDP-11/70 on that page.
 
-Profiling: the board's kernel has no perf, so `prof/sampler.c` samples the PC on SIGPROF (about 100 Hz, the
-kernel tick). Run the `KEK_PROF=1` build, send `kill -USR2 <pid>` to reset and again to write
-`$KEK_PROF_OUT` (default `/tmp/kek-prof.bin`), then on the PC:
+Profiling: the board's kernel has no perf, so `prof/sampler.c` interrupts the busiest thread (the emulated CPU)
+every 500 us and records the PC. Run the `KEK_PROF=1` build, `echo reset > $KEK_PROF_OUT.ctl` to start and
+`echo dump > $KEK_PROF_OUT.ctl` to write `$KEK_PROF_OUT` (default `/tmp/kek-prof.bin`), then on the PC:
 
-    python3 prof/report.py build-prof/kek kek-prof.bin work/<toolchain>/bin
+    python3 prof/report.py build-turbo-O3-prof/kek kek-prof.bin work/<toolchain>/bin

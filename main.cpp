@@ -816,10 +816,9 @@ int main(int argc, char *argv[])
 				*running = true;
 
 				cpu *const c = b->getCpu();
-				// relaxed: a plain load is enough to notice a stop request, and on ARM
-				// the default (seq_cst) load puts two memory barriers around every instruction
-				while(event.load(std::memory_order_relaxed) == EVENT_NONE)
-					c->step();
+				// checks the event with a relaxed load: on ARM the default (seq_cst) load
+				// puts two memory barriers around every instruction
+				c->run_until(&event);
 
 				*running = false;
 

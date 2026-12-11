@@ -84,6 +84,8 @@ cmake -S "$TOP" -B "$BUILD" \
 	-DSDL3_FOUND=OFF -DTURBO=$KEK_TURBO \
 	-DCMAKE_CXX_FLAGS_RELWITHDEBINFO="$KEK_OPT -g -DNDEBUG" \
 	-DCMAKE_EXE_LINKER_FLAGS="-static -L$LUCKFOX_SYSROOT/lib $PROF_LDFLAGS"
+# CMake does not know the sampler object (it is passed as a linker flag): relink when profiling
+[ "$KEK_PROF" = 1 ] && rm -f "$BUILD/kek"
 cmake --build "$BUILD" --target kek -j$JOBS
 
 mkdir -p "$HERE/out"
