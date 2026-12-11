@@ -40,6 +40,7 @@
 #include "dz11.h"
 #include "eth_transport.h"
 #include "eth_transport_linux.h"
+#include "eth_transport_packet.h"
 #include "eth_transport_vxlan.h"
 #include "gen.h"
 #include "kw11-l.h"
@@ -288,7 +289,7 @@ void help()
 	printf("-8 x     setup a blinkenlights/PiDP11 connection on IP-address x\n");
 	printf("-9 x|n   setup a DDP (e.g. WLED) connection on IP-address x for n LEDs\n");
 	printf("-Q x     use x as port offset instead of %d\n", default_port_offset);
-	printf("-I x[,y,z,[a]] setup a DEQNA device with Ethernet type x ('linux' (tap), 'vxlan': y=ip,z=port,a=id)\n");
+	printf("-I x[,y,z,[a]] setup a DEQNA device with Ethernet type x ('linux' (tap), 'vxlan': y=ip,z=port,a=id[,b=interface for non-DEC traffic])\n");
 }
 
 int main(int argc, char *argv[])
@@ -625,6 +626,10 @@ int main(int argc, char *argv[])
 					et = new eth_transport_vxlan(parts[1], std::stoi(parts[2]));
 				else if (parts.size() == 4)
 					et = new eth_transport_vxlan(parts[1], std::stoi(parts[2]), std::stoi(parts[3]));
+#if defined(linux)
+				else if (parts.size() == 5)  // DEC frames over the tunnel, IP/ARP onto interface parts[4]
+					et = new eth_transport_vxlan(parts[1], std::stoi(parts[2]), std::stoi(parts[3]), new eth_transport_packet(parts[4]));
+#endif
 				else
 					error_exit(false, "vxlan: incorrect number of parameters");
 			}

@@ -61,8 +61,35 @@ Files:
 * `deploy.sh`: copies kek to the board.
 * `pgo-train.sh`: profile-guided build (trains on the board, see Build variants).
 
-Build variants
---------------
+Network
+-------
+
+The PDP-11 gets a DEUNA whose DEC traffic (DECnet, MOP, LAT) is tunneled over VXLAN to a cppdecnet node or a Linux
+bridge, while everything else (IP, ARP) goes straight onto the board's wired network with the PDP-11's own MAC
+address, the same split as on the ESP32 (which uses its Wi-Fi for IP). Start kek with `-d -f net.cmds`, where
+net.cmds holds:
+
+    deuna vxlan,<VXLAN server>,4789,1,eth0
+    go
+
+The last field is the interface for the non-DEC traffic; without it everything goes into the tunnel. The board's
+address must be in the VXLAN server's `--allow` list. In pdp11_os, `modload /lib/xu.mod && dnetd && netd`, then
+`ifconfig eth0 dhcp`; with `AUTO` in `/etc/decnet` dnetd gets its DECnet address from the cppdecnet node.
+
+This uses a raw packet socket on eth0 in promiscuous mode, because the board's kernel has no TUN/TAP (for `-I linux`),
+veth, bridge or macvlan; kek runs as root on the board. The board itself reaches the PDP-11 too, which a packet socket
+alone does not give (frames sent on it never reach the host's own IP stack, and the switch does not send them back):
+
+* board -> PDP-11: the board's own frames leave through eth0, where the socket sees them as outgoing; those addressed
+  to the PDP-11 are passed on. Their TCP/UDP checksums are computed first: with checksum offload the NIC fills them in
+  later, and the copy on the socket still has only the pseudo-header sum (ping worked, TCP did not).
+* PDP-11 -> board: IPv4 frames for the board's MAC address are sent on the loopback interface, which the kernel
+  receives as incoming traffic (the destination MAC is set to loopback's 00:00:00:00:00:00, else it is taken for
+  another host's frame). The reverse-path filter must not be strict: the Ubuntu default (2, loose) is fine.
+* ARP: loopback does not do ARP. kek answers the PDP-11's ARP requests for the board's address itself and puts the
+  PDP-11's IP and MAC address in the board's neighbour table over netlink (as `ip neigh replace` would). The entry
+  ages out normally; the board's next ARP request reaches the PDP-11 and the entry is set again.
+
 
 `build.sh` takes optional switches; each variant builds in its own directory and ends up as `out/kek<suffix>`:
 
@@ -77,7 +104,8 @@ Profile-guided build: `pgo-train.sh` builds an instrumented kek (`KEK_PGO=gen`),
 with `LUCKFOX_HOST`) for benchmark test 1 and 2 from the first image and a 60 s boot of every further image (booted
 from a copy), pulls the counters to `pgo-data/` and builds with them (`KEK_PGO=use`). The image names are files in
 `/userdata/kek` on the board. With an existing `pgo-data/`, `KEK_PGO=use ./build.sh` rebuilds without training; after
-source changes, train again (functions whose code changed lose their profile).
+source changes, train again: functions whose code changed lose their profile (`-Wno-coverage-mismatch` makes GCC
+optimise them without it instead of failing).
 
 Profiling: the board's kernel has no perf, so `prof/sampler.c` interrupts the busiest thread (the emulated CPU)
 every 500 us and records the PC. Run the `KEK_PROF=1` build, `echo reset > $KEK_PROF_OUT.ctl` to start and

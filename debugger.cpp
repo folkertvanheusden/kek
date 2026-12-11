@@ -45,6 +45,7 @@
 #include "disk_backend_nbd.h"
 #if defined(linux)
 #include "eth_transport_linux.h"
+#include "eth_transport_packet.h"
 #elif defined(ESP32)
 #include "eth_transport_esp32.h"
 #elif defined(TEENSY4_1)
@@ -1446,6 +1447,11 @@ FLASHMEM eth_transport *start_eth_transport(console *const cnsl, const std::stri
 			dev = new eth_transport_vxlan(pars[1], std::stoi(pars[2]), 0, ip());
 		else if (pars.size() == 4)
 			dev = new eth_transport_vxlan(pars[1], std::stoi(pars[2]), std::stoi(pars[3]), ip());
+#if defined(linux)
+		// vxlan,host,port,id,eth0: DEC frames over the tunnel, IP/ARP straight onto eth0
+		else if (pars.size() == 5)
+			dev = new eth_transport_vxlan(pars[1], std::stoi(pars[2]), std::stoi(pars[3]), new eth_transport_packet(pars[4]));
+#endif
 		else
 			cnsl->put_string_lf("Invalid parameter count");
 	}
@@ -1953,7 +1959,7 @@ constexpr const cmd_pair cmd_pairs[] {
 	{ "toggle", "s t", "set switch (s=, 0...15 (decimal)) of the front panel to state (t=, 0 or 1)", cmd_toggle, cmd_pair::par_yes },
 	{ "pcmon", "x", "track for x cycles what memory addresses were read an instruction from", cmd_pcmon, cmd_pair::par_yes },
 	{ "deuna", "x[,y,z]", "DEUNA/DELUA (XU) emulation, same parameters as deqna, or \"off\"", cmd_deuna, cmd_pair::par_yes },
-	{ "deqna", "x[,y,z]", "set deqna emulation to use (x): \"vxlan\" or \"multinet\" (with host (y) & port (z)), \"linux\" (tap), \"teensy4.1\" or \"esp32\"", cmd_deqna, cmd_pair::par_yes },
+	{ "deqna", "x[,y,z]", "set deqna emulation to use (x): \"vxlan\" or \"multinet\" (with host (y) & port (z)), \"linux\" (tap), \"teensy4.1\" or \"esp32\"; on Linux \"vxlan,host,port,id,eth0\" sends only DEC traffic through the tunnel and the rest out of eth0", cmd_deqna, cmd_pair::par_yes },
 	{ "loadeth", "", "restore the saved network card (\"deuna off\" forgets it)", cmd_loadeth, cmd_pair::par_no },
 	{ "test", "x", "test the dz11/deqna/panel emulation, -r to continue until ^e is pressed, -d x: sleep x ms between each iteration", cmd_test, cmd_pair::par_yes },
 	{ "mdeqna", "mode", "set DEQNA monitor mode: none, filtered, ll-trace, everything", cmd_mdeqna, cmd_pair::par_yes },

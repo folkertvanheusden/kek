@@ -91,7 +91,7 @@ gen)
 	PROF_LDFLAGS="$PROF_LDFLAGS -fprofile-generate=$KEK_PGO_DIR $HERE/prof/obj/pgo_dump.o" ;;
 use)
 	[ -d "$KEK_PGO_DATA" ] || { echo "no profile in $KEK_PGO_DATA: run pgo-train.sh first"; exit 1; }
-	PGO_FLAGS="-fprofile-use=$KEK_PGO_DATA -fprofile-prefix-path=$BUILD -fprofile-partial-training -Wno-missing-profile" ;;
+	PGO_FLAGS="-fprofile-use=$KEK_PGO_DATA -fprofile-prefix-path=$BUILD -fprofile-partial-training -Wno-missing-profile -Wno-coverage-mismatch" ;;
 "") ;;
 *) echo "KEK_PGO must be gen or use"; exit 1 ;;
 esac
