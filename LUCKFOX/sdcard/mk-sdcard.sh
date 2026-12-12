@@ -175,7 +175,7 @@ install_kek() {
 	cat >"$stage/kek.conf" <<-EOF
 		# Settings for /etc/init.d/S99kek (restart with: /etc/init.d/S99kek restart)
 		KEK_ENABLE=yes
-		# -S 512: 512 KB RAM; -c 2323: console on TCP port 2323; net.cmds sets up the DEUNA
+		# -S 512: 4 MB RAM (512 pages of 8 KB); -c 2323: console on TCP port 2323; net.cmds sets up the DEUNA
 		KEK_ARGS="-S 512 -c 2323 -r pdp11os.rl02 -R rl02 -b rl02 -d -f net.cmds"
 		# seconds to wait for an IP address on eth0 before starting
 		KEK_WAIT_IP=30
@@ -187,6 +187,8 @@ install_kek() {
 		echo
 		echo "# --- added by PDP11-70-emulator LUCKFOX/sdcard/mk-sdcard.sh ---"
 		echo "export RK_KERNEL_DEFCONFIG_FRAGMENT=kek.config"
+		echo "# memory reserved for camera/video buffers (stock: 24M of the 64 MB); kek uses neither"
+		echo "export RK_BOOTARGS_CMA_SIZE=1M"
 		echo "export RK_PRE_BUILD_USERDATA_SCRIPT=kek-userdata-pre.sh"
 		echo "export RK_POST_OVERLAY=\"\$RK_POST_OVERLAY overlay-kek\""
 	} >"$cfg/$BOARD_KEK"

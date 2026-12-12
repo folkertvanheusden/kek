@@ -92,6 +92,7 @@ Apart from `patches/`, the script only adds files to the SDK.
 - `project/cfg/BoardConfig_IPC/BoardConfig-SD_CARD-Buildroot-RV1103_Luckfox_Pico_Plus-KEK.mk`
   is a copy of the stock Pico Plus SD/Buildroot config plus:
   - `RK_KERNEL_DEFCONFIG_FRAGMENT=kek.config`
+  - `RK_BOOTARGS_CMA_SIZE=1M`: the stock config reserves 24 MB of the 64 MB RAM for camera and video buffers
   - `overlay-kek` added to `RK_POST_OVERLAY`
   - `RK_PRE_BUILD_USERDATA_SCRIPT=kek-userdata-pre.sh`
 
