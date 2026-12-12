@@ -1,0 +1,41 @@
+#!/bin/sh
+# Start the kek PDP-11/70 emulator at boot.
+# Settings: /userdata/kek/kek.conf    Log: /userdata/kek/kek.out
+# Console: telnet <board> 2323
+
+DIR=/userdata/kek
+PIDFILE=/var/run/kek.pid
+KEK_ENABLE=yes
+KEK_ARGS="-S 512 -c 2323 -r pdp11os.rl02 -R rl02 -b rl02 -d -f net.cmds"
+KEK_WAIT_IP=30
+[ -f $DIR/kek.conf ] && . $DIR/kek.conf
+
+start() {
+	[ "$KEK_ENABLE" = yes ] || { echo "kek: disabled in $DIR/kek.conf"; return 0; }
+	[ -x $DIR/kek ] || { echo "kek: $DIR/kek missing"; return 1; }
+	# the eth0 transport needs the host IP, so give DHCP some time
+	n=0
+	while [ $n -lt "$KEK_WAIT_IP" ] && ! ifconfig eth0 2>/dev/null | grep -q "inet "; do
+		sleep 1; n=$((n + 1))
+	done
+	echo "Starting kek"
+	TERM=${TERM:-vt100} start-stop-daemon -S -b -m -p $PIDFILE -d $DIR -x /bin/sh -- \
+		-c "exec ./kek $KEK_ARGS > kek.out 2>&1 < /dev/null"
+}
+
+stop() {
+	echo "Stopping kek"
+	start-stop-daemon -K -q -p $PIDFILE
+	n=0
+	while [ $n -lt 10 ] && [ -f $PIDFILE ] && kill -0 "$(cat $PIDFILE)" 2>/dev/null; do
+		sleep 1; n=$((n + 1))
+	done
+	rm -f $PIDFILE
+}
+
+case "$1" in
+start) start ;;
+stop) stop ;;
+restart) stop; start ;;
+*) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac

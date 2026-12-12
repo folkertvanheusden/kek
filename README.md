@@ -193,6 +193,12 @@ Changelog
 
 Changes in this fork, on top of upstream commit 11aa556.
 
+2026-12-12
+
+* Luckfox SD card image: LUCKFOX/sdcard/mk-sdcard.sh builds a complete Pico Plus image from source (Luckfox SDK:
+  u-boot, kernel with TUN/TAP, veth, bridge, VXLAN and perf added, Buildroot) in a podman/docker container; the board
+  boots straight into kek running pdp11_os with the console on TCP 2323 and the DEUNA on VXLAN + eth0.
+
 2026-12-11
 
 * New target: Luckfox Pico (LUCKFOX/), static musl cross build, deploy script, sampling profiler, optional

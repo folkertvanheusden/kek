@@ -26,6 +26,9 @@ adb needs a udev rule for the Rockchip USB id on the PC once:
 
 Extra files given on the command line (e.g. a disk image) are copied along.
 
+To make a complete SD card image from source instead (Luckfox SDK kernel + Buildroot, built in a container,
+kek starting at boot with pdp11_os), see [sdcard/README.md](sdcard/README.md).
+
 Always give `-S 512` (4 MB): the Linux build defaults to 248 KB, and pdp11_os then hangs right after
 mounting root.
 

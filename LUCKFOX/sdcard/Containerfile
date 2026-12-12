@@ -1,0 +1,12 @@
+# Build environment for the Luckfox Pico SDK (Ubuntu 22.04 is what Luckfox supports).
+# Used by mk-sdcard.sh with docker or podman; the build runs as the calling user.
+FROM ubuntu:22.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+	git ssh make gcc gcc-multilib g++-multilib module-assistant expect g++ gawk texinfo \
+	libssl-dev bison flex fakeroot cmake unzip gperf autoconf device-tree-compiler \
+	libncurses5-dev pkg-config bc python-is-python3 python3 passwd openssl file cpio \
+	rsync wget curl ca-certificates xz-utils bzip2 patch perl locales sudo time \
+	&& rm -rf /var/lib/apt/lists/* \
+	&& locale-gen en_US.UTF-8
+ENV LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
