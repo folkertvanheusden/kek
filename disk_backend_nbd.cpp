@@ -1,8 +1,11 @@
 // (C) 2018-2026 by Folkert van Heusden
 // Released under MIT license
 
+#include <algorithm>
 #include <cassert>
+#include <cerrno>
 #include <fcntl.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/types.h>
@@ -12,6 +15,7 @@
 #include "utils.h"
 
 #if defined(ESP32)
+#include <Arduino.h>
 #include <lwip/netdb.h>
 #include <lwip/sockets.h>
 #elif defined(BUILD_FOR_PICO2W) || defined(TEENSY4_1)
@@ -52,12 +56,154 @@ disk_backend_nbd::~disk_backend_nbd()
 #else
 	close(fd);
 #endif
+#if defined(NBD_CACHE)
+	free(cache_data);
+#endif
 }
 
 FLASHMEM void disk_backend_nbd::show_state(console *const cnsl) const
 {
 	cnsl->put_string_lf("identifier: " + get_identifier());
+#if defined(NBD_CACHE)
+	if (cache_data)
+		cnsl->put_string_lf(format("read cache: %u kB, %u hits, %u misses", unsigned(cache_n_lines * cache_line_size / 1024), unsigned(cache_hits), unsigned(cache_misses)));
+	else
+		cnsl->put_string_lf("read cache: off (not enough PSRAM)");
+#endif
 }
+
+#if defined(NBD_CACHE)
+void disk_backend_nbd::cache_begin()
+{
+	if (cache_data)
+		return;
+
+	constexpr const size_t cache_size = cache_n_lines * cache_line_size;
+#if defined(ESP32)
+	// leave some for the rest of the emulator
+	if (psramFound() && heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= cache_size + 512 * 1024)
+		cache_data = reinterpret_cast<uint8_t *>(ps_malloc(cache_size));
+#else
+	cache_data = reinterpret_cast<uint8_t *>(malloc(cache_size));
+#endif
+	if (!cache_data)
+		DOLOG(log_ss::LS_DISK, "disk_backend_nbd: no memory for the read cache");
+}
+
+void disk_backend_nbd::cache_clear()
+{
+	for(auto & line: cache_lines)
+		line.last_used = 0;
+}
+
+// A cache hit does not use the connection. Check it, so that a restart of the server (maybe with
+// an other image) is seen: connect() then clears the cache.
+void disk_backend_nbd::cache_check_connection()
+{
+	if (fd != -1) {
+		char    c  = 0;
+		ssize_t rc = recv(fd, &c, 1, MSG_PEEK | MSG_DONTWAIT);
+
+		if (rc == 0 || (rc == -1 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+			DOLOG(log_ss::LS_DISK, "disk_backend_nbd: connection lost");
+			close(fd);
+			fd = -1;
+		}
+	}
+
+	if (fd == -1)
+		cache_clear();
+}
+
+int disk_backend_nbd::cache_find(const uint64_t nr) const
+{
+	for(size_t i=0; i<cache_n_lines; i++) {
+		if (cache_lines[i].nr == nr && cache_lines[i].last_used)
+			return i;
+	}
+
+	return -1;
+}
+
+// false: not served, read it directly from the server
+bool disk_backend_nbd::cache_read(const uint64_t offset, const size_t n, uint8_t *const target)
+{
+	if (!cache_data)
+		return false;
+
+	cache_check_connection();
+
+	if (fd == -1 && !connect(true))  // sets size
+		return false;
+
+	// the last line can be incomplete: let the server reject what is past the end
+	if (offset + n > size)
+		return false;
+
+	for(size_t done=0; done<n;) {
+		const uint64_t nr      = (offset + done) / cache_line_size;
+		const size_t   in_line = (offset + done) % cache_line_size;
+		const size_t   cur     = std::min(n - done, cache_line_size - in_line);
+
+		int line = cache_find(nr);
+
+		if (line != -1)
+			cache_hits++;
+		else {
+			const uint64_t start = nr * cache_line_size;
+
+			// least recently used
+			line = 0;
+			for(size_t i=1; i<cache_n_lines; i++) {
+				if (cache_lines[i].last_used < cache_lines[line].last_used)
+					line = i;
+			}
+
+			cache_misses++;
+			cache_lines[line].last_used = 0;  // invalid until it is complete
+			if (!read_from_server(start, std::min(uint64_t(cache_line_size), size - start), &cache_data[line * cache_line_size]))
+				return false;
+			cache_lines[line].nr = nr;
+		}
+
+		if (++cache_clock == 0) {  // wrapped
+			cache_clear();
+			cache_clock = 1;
+		}
+		cache_lines[line].last_used = cache_clock;
+
+		memcpy(&target[done], &cache_data[line * cache_line_size + in_line], cur);
+		done += cur;
+	}
+
+	return true;
+}
+
+// after a write to the server
+void disk_backend_nbd::cache_update(const uint64_t offset, const size_t n, const uint8_t *const from)
+{
+	if (!cache_data)
+		return;
+
+	for(size_t done=0; done<n;) {
+		const size_t in_line = (offset + done) % cache_line_size;
+		const size_t cur     = std::min(n - done, cache_line_size - in_line);
+
+		if (int line = cache_find((offset + done) / cache_line_size); line != -1)
+			memcpy(&cache_data[line * cache_line_size + in_line], &from[done], cur);
+
+		done += cur;
+	}
+}
+
+void disk_backend_nbd::cache_invalidate(const uint64_t offset, const size_t n)
+{
+	for(uint64_t nr = offset / cache_line_size; nr <= (offset + n - 1) / cache_line_size; nr++) {
+		if (int line = cache_find(nr); line != -1)
+			cache_lines[line].last_used = 0;
+	}
+}
+#endif
 
 #if IS_POSIX
 JsonDocument disk_backend_nbd::serialize()
@@ -99,6 +245,9 @@ bool disk_backend_nbd::begin(const bool snapshots)
 {
 #if IS_POSIX
 	use_overlay = snapshots;
+#endif
+#if defined(NBD_CACHE)
+	cache_begin();
 #endif
 	if (!connect(false)) {
 		DOLOG(log_ss::LS_DISK, "disk_backend_nbd: cannot connect to NBD server");
@@ -237,6 +386,10 @@ bool disk_backend_nbd::connect(const bool retry)
 		if (fd != -1) {
 			DOLOG(log_ss::LS_DISK, "NBD size: %u", NTOHLL(nbd_hello.size));
 			set_nodelay(fd);
+#if defined(NBD_CACHE)
+			size = NTOHLL(nbd_hello.size);
+			cache_clear();  // the server may have an other image by now
+#endif
 		}
 	}
 	while(fd == -1 && retry);
@@ -245,26 +398,9 @@ bool disk_backend_nbd::connect(const bool retry)
 #endif
 }
 
-bool disk_backend_nbd::read(const off_t offset_in, const size_t n, uint8_t *const target, const size_t sector_size)
+bool disk_backend_nbd::read_from_server(const off_t offset, const size_t n, uint8_t *const target)
 {
-	DOLOG(log_ss::LS_GENERIC, "disk_backend_nbd::read: read %" PRIzu " bytes from offset %" PRIzu "", n, offset_in);
-	if (n == 0)
-		return true;
-
-	size_t o      = 0;
-	off_t  offset = offset_in;
-
-	while(offset < offset_in + off_t(n)) {
-#if IS_POSIX
-		auto o_rc = get_from_overlay(offset, sector_size);
-		if (o_rc.has_value()) {
-			memcpy(&target[o], o_rc.value().data(), sector_size);
-			offset += sector_size;
-			o      += sector_size;
-			continue;
-		}
-#endif
-
+	for(;;) {
 #if defined(BUILD_FOR_PICO2W) || defined(TEENSY4_1)
 		if (handle.connected() == false && !connect(true)) {
 			myusleep(101000);
@@ -288,7 +424,7 @@ bool disk_backend_nbd::read(const off_t offset_in, const size_t n, uint8_t *cons
 		nbd_request.magic  = ntohl(0x25609513);
 		nbd_request.type   = 0;  // READ
 		nbd_request.offset = HTONLL(uint64_t(offset));
-		nbd_request.length = htonl(sector_size);
+		nbd_request.length = htonl(n);
 
 		DOLOG(log_ss::LS_GENERIC, "NBD: send READ request");
 #if defined(BUILD_FOR_PICO2W) || defined(TEENSY4_1)
@@ -355,7 +491,7 @@ bool disk_backend_nbd::read(const off_t offset_in, const size_t n, uint8_t *cons
 
 		DOLOG(log_ss::LS_GENERIC, "NBD: receiving READ reply payload");
 #if defined(BUILD_FOR_PICO2W) || defined(TEENSY4_1)
-		if (int rc = blocking_read(handle, reinterpret_cast<uint8_t *>(target), sector_size); rc != ssize_t(sector_size)) {
+		if (int rc = blocking_read(handle, target, n); rc != ssize_t(n)) {
 			printf("recv payload error %d\r\n", rc);
 			DOLOG(log_ss::LS_DISK, "disk_backend_nbd::read: problem receiving payload");
 			handle.stop();
@@ -363,7 +499,7 @@ bool disk_backend_nbd::read(const off_t offset_in, const size_t n, uint8_t *cons
 			continue;
 		}
 #else
-		if (READ(fd, reinterpret_cast<char *>(target), sector_size) != ssize_t(sector_size)) {
+		if (READ(fd, reinterpret_cast<char *>(target), n) != ssize_t(n)) {
 			DOLOG(log_ss::LS_DISK, "disk_backend_nbd::read: problem receiving payload");
 			close(fd);
 			fd = -1;
@@ -371,6 +507,39 @@ bool disk_backend_nbd::read(const off_t offset_in, const size_t n, uint8_t *cons
 			continue;
 		}
 #endif
+
+		return true;
+	}
+}
+
+bool disk_backend_nbd::read(const off_t offset_in, const size_t n, uint8_t *const target, const size_t sector_size)
+{
+	DOLOG(log_ss::LS_GENERIC, "disk_backend_nbd::read: read %" PRIzu " bytes from offset %" PRIzu "", n, offset_in);
+	if (n == 0)
+		return true;
+
+	size_t o      = 0;
+	off_t  offset = offset_in;
+
+	while(offset < offset_in + off_t(n)) {
+#if IS_POSIX
+		auto o_rc = get_from_overlay(offset, sector_size);
+		if (o_rc.has_value()) {
+			memcpy(&target[o], o_rc.value().data(), sector_size);
+			offset += sector_size;
+			o      += sector_size;
+			continue;
+		}
+#endif
+
+#if defined(NBD_CACHE)
+		const bool from_cache = cache_read(offset, std::min(sector_size, n - o), &target[o]);
+#else
+		const bool from_cache = false;
+#endif
+		if (!from_cache && !read_from_server(offset, sector_size, &target[o]))
+			return false;
+
 		offset += sector_size;
 		o      += sector_size;
 	}
@@ -488,11 +657,18 @@ bool disk_backend_nbd::write(const off_t offset, const size_t n, const uint8_t *
 		int error = ntohl(nbd_reply.error);
 		if (error) {
 			DOLOG(log_ss::LS_DISK, "disk_backend_nbd::write: NBD server indicated error: %d", error);
+#if defined(NBD_CACHE)
+			cache_invalidate(offset, n);
+#endif
 			return false;
 		}
 
 		break;
 	}
+
+#if defined(NBD_CACHE)
+	cache_update(offset, n, from);
+#endif
 
 	return true;
 }

@@ -232,6 +232,8 @@ Changes in this fork, on top of upstream commit 11aa556.
 * `cfgdisk` saves the disk setup, which is restored at power-up on the ESP32. New commands `loaddisk` and `forgetdisk`, the latter also unloads the disks.
 * The `deuna`/`deqna` setting is saved and restored the same way, see `loadeth` and `deuna off`.
 * NBD: no more crash (double free) when the server cannot be reached.
+* NBD: 1 MB read-ahead cache per disk on ESP32 boards with PSRAM. Writes go straight to the server. The image must not be
+  changed by something else while it is in use; after a restart of the server the cache is empty.
 * KW11-L: clock ticks are no longer lost while the CPU is busy (e.g. a disk transfer over NBD), they are handed over
   afterwards, up to 2 seconds worth. The OS clock, and timers like the DECnet hello, no longer run slow.
 * VXLAN: full size Ethernet frames are no longer cut off.
