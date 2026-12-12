@@ -41,7 +41,7 @@ Run on the board, e.g. an RL02 image:
 
 or a disk served over NBD from a PC (`nbdkit -f -o -p 10809 file disk.img`), if the board can reach it:
 
-    ./kek -S 512 -N 192.168.10.151:10809 -R rp06 -b rp06
+    ./kek -S 512 -N <nbd server>:10809 -R rp06 -b rp06
 
 The easiest console when the board only hangs on USB: put the console on a TCP port and forward it over adb.
 On the board (e.g. via `adb shell`):

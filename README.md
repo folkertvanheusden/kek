@@ -103,19 +103,14 @@ Serve the disk image from a PC with nbdkit (`-o` is needed). Use a copy, the emu
 
     nbdkit -f -o -p 10809 file disk.img
 
-Here the NBD server runs on the Rock Pi (192.168.10.151), not on the development PC. The systemd service
-`nbd-pdp11.service` serves `/home/richard/nbd/pdp11os-new.img` on 192.168.10.151 port 10809, so give
-`cfgdisk` that address. Copy the image there to change it, with the service stopped:
-
-    sudo systemctl stop nbd-pdp11
-    scp disk.img 192.168.10.151:nbd/pdp11os-new.img
-    sudo systemctl start nbd-pdp11
+The NBD server can also run on another machine, for example as a systemd service; give `cfgdisk` the address
+of that machine. Stop the server before replacing the image.
 
 Then at the emulator prompt type `cfgdisk` and answer:
 
 1. disk type: `1` RK05, `2` RL02 or `3` RP06
 2. `1` to add a cartridge
-3. `2` for a network disk, then the IP address of the PC and port `10809`
+3. `2` for a network disk, then the IP address of the NBD server and port `10809`
    (or `1` for an image on the SD card, then its filename)
 4. `2` to load the bootloader
 5. `9` to exit the menu
@@ -204,7 +199,7 @@ Changes in this fork, on top of upstream commit 11aa556.
   74 % / 62 % now.
 * Luckfox SD card image: LUCKFOX/sdcard/mk-sdcard.sh builds a complete Pico Plus image from source (Luckfox SDK:
   u-boot, kernel with TUN/TAP, veth, bridge, VXLAN and perf added, Buildroot) in a docker/podman container; the board
-  boots straight into kek running pdp11_os with the console on TCP 2323 and the DEUNA on VXLAN + eth0.
+  boots straight into kek running pdp11_os with the console on TCP 2323 and, with VXLAN_HOST set, the DEUNA on VXLAN + eth0.
 
 2026-12-11
 

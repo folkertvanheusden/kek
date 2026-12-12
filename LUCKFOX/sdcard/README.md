@@ -14,7 +14,7 @@ It contains:
 - kek (turbo, -O3) in `/userdata/kek`, with the RL02 image you give it as
   `pdp11os.rl02`.
 - `/etc/init.d/S99kek`, which starts kek at boot. The console is on TCP port
-  2323, and the DEUNA uses VXLAN to the DECnet peer and shares eth0 for IP.
+  2323. With `VXLAN_HOST` set, the DEUNA uses VXLAN to that DECnet peer and shares eth0 for IP.
 
 The SDK builds in an Ubuntu 22.04 container, so the host needs only docker or podman:
 
@@ -23,7 +23,7 @@ The SDK builds in an Ubuntu 22.04 container, so the host needs only docker or po
 ## Build
 
     cd LUCKFOX/sdcard
-    PDP11OS_IMG=~/Source/pdp11_os/build/rlroot.img ./mk-sdcard.sh
+    PDP11OS_IMG=/path/to/pdp11_os/build/rlroot.img VXLAN_HOST=<peer address> ./mk-sdcard.sh
 
 - If there is no SDK at `SDK_DIR`, the script clones it first (about 5 GB).
   `SDK_DIR` defaults to `LUCKFOX/work/luckfox-pico`.
@@ -35,7 +35,7 @@ The SDK builds in an Ubuntu 22.04 container, so the host needs only docker or po
 | Setting | Default | |
 |---|---|---|
 | `PDP11OS_IMG` | (required) | RL02 disk image to boot |
-| `VXLAN_HOST` | 192.168.10.151 | VXLAN peer (e.g. a cppdecnet node); empty = no DEUNA |
+| `VXLAN_HOST` | (none) | address of the VXLAN peer (e.g. a cppdecnet node); not set = no DEUNA, so no network in pdp11_os |
 | `VXLAN_PORT` / `VXLAN_VNI` | 4789 / 1 | |
 | `NET_IF` | eth0 | host interface whose IP traffic the guest shares; empty = VXLAN only |
 | `KEK_BIN` | built by the script | use an existing kek binary |

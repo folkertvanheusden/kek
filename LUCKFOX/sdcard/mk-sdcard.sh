@@ -12,7 +12,7 @@
 #
 # Settings (environment):
 #   PDP11OS_IMG   RL02 image to boot (required for a build)
-#   VXLAN_HOST    DECnet/Ethernet VXLAN peer (default 192.168.10.151); empty: no DEUNA
+#   VXLAN_HOST    DECnet/Ethernet VXLAN peer, e.g. 192.0.2.1 (default: none, then no DEUNA: pdp11_os has no network)
 #   VXLAN_PORT    default 4789
 #   VXLAN_VNI     default 1
 #   NET_IF        host interface whose IP traffic the guest shares (default eth0); empty: VXLAN only
@@ -34,7 +34,7 @@ SDK_URL=${SDK_URL:-https://github.com/LuckfoxTECH/luckfox-pico.git}
 # The SDK commit that patches/ is made against. Change it on purpose, then check the patches.
 SDK_REV=${SDK_REV-824b817f889c2cbff1d48fcdb18ab494a68f69d1}
 OUT=${OUT:-$HERE/out}
-VXLAN_HOST=${VXLAN_HOST-192.168.10.151}
+VXLAN_HOST=${VXLAN_HOST:-}
 VXLAN_PORT=${VXLAN_PORT:-4789}
 VXLAN_VNI=${VXLAN_VNI:-1}
 NET_IF=${NET_IF-eth0}
@@ -170,12 +170,13 @@ install_kek() {
 		[ -n "$NET_IF" ] && dev=$dev,$NET_IF
 		printf 'deuna %s\ngo\n' "$dev" >"$stage/net.cmds"
 	else
+		echo "VXLAN_HOST is not set: pdp11_os will have no network"
 		printf 'go\n' >"$stage/net.cmds"
 	fi
 	cat >"$stage/kek.conf" <<-EOF
 		# Settings for /etc/init.d/S99kek (restart with: /etc/init.d/S99kek restart)
 		KEK_ENABLE=yes
-		# -S 512: 4 MB RAM (512 pages of 8 KB); -c 2323: console on TCP port 2323; net.cmds sets up the DEUNA
+		# -S 512: 4 MB RAM (512 pages of 8 KB); -c 2323: console on TCP port 2323; net.cmds: DEUNA (network) setup, if any
 		KEK_ARGS="-S 512 -c 2323 -r pdp11os.rl02 -R rl02 -b rl02 -d -f net.cmds"
 		# seconds to wait for an IP address on eth0 before starting
 		KEK_WAIT_IP=30

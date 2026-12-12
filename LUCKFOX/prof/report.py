@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # Turn sampler output into a flat profile: python3 report.py <unstripped kek> <prof.bin> [toolchain bin dir]
 import struct, subprocess, sys, bisect, collections, os
+
+REPO = os.path.join(os.path.realpath(os.path.join(os.path.dirname(__file__), '..', '..')), '')  # stripped from source paths
 elf, data = sys.argv[1], sys.argv[2]
 tc = sys.argv[3] if len(sys.argv) > 3 else ''
 nm = os.path.join(tc, 'arm-linux-nm'); a2l = os.path.join(tc, 'arm-linux-addr2line')
@@ -29,7 +31,7 @@ while k < len(out):
     if out[k].startswith('0x'):
         a = int(out[k], 16)
         if k + 2 < len(out):
-            lines[f"{out[k+2].split(' (')[0].replace('/home/richard/Source/Luckfox/PDP1170_ESP32/', '')}  [{out[k+1][:60]}]"] += cnt[a]
+            lines[f"{out[k+2].split(' (')[0].replace(REPO, '')}  [{out[k+1][:60]}]"] += cnt[a]
         k += 1
         while k < len(out) and not out[k].startswith('0x'): k += 1
     else: k += 1
