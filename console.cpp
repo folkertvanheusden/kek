@@ -2,9 +2,11 @@
 // Released under MIT license
 
 #include "gen.h"
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <optional>
+#include <stdexcept>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -256,20 +258,24 @@ void console::put_char(const char c)
 			}
 			else if (c == 'H') {
 				auto parts = split(escape_buffer, ";");
+				// the terminal of the user can be larger than screen_buffer: stay inside the latter
+				auto to_pos = [](const std::string & value, const int max) {
+					return std::clamp(std::stoi(value), 1, max) - 1;
+				};
 				try {
 					if (parts.size() == 1) {
-						ty = std::stoi(parts[0]) - 1;
+						ty = to_pos(parts[0], t_height);
 						tx = 0;
 					}
 					else if (parts.size() == 2) {
-						ty = std::stoi(parts[0]) - 1;
-						tx = std::stoi(parts[1]) - 1;
+						ty = to_pos(parts[0], t_height);
+						tx = to_pos(parts[1], t_width);
 					}
 					else {
 						tx = ty = 0;
 					}
 				}
-				catch(std::invalid_argument & ia) {
+				catch(std::logic_error & le) {  // invalid_argument, out_of_range
 					DOLOG(log_ss::LS_COMM, "TTY invalid coordinates for VT100 H command: %s", escape_buffer.c_str());
 				}
 			}
@@ -329,7 +335,7 @@ void console::put_char(const char c)
 	else {
 		screen_buffer[ty * t_width + tx++] = c;
 
-		if (tx == t_width) {
+		if (tx >= t_width) {
 			tx = 0;
 			ty++;
 		}
@@ -338,9 +344,9 @@ void console::put_char(const char c)
 			debug_buffer += c;
 	}
 
-	if (ty == t_height) {
+	if (ty >= t_height) {
 		memmove(&screen_buffer[0 * t_width], &screen_buffer[1 * t_width], sizeof(char) * t_width * (t_height - 1));
-		ty--;
+		ty = t_height - 1;
 		memset(&screen_buffer[(t_height - 1) * t_width], ' ', t_width);
 	}
 }
