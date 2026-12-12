@@ -1,5 +1,7 @@
 # SD card image for the Luckfox Pico Plus
 
+![Luckfox Pico Plus](../images/luckfox-pico-plus.png)
+
 `mk-sdcard.sh` builds a complete SD card image from source and writes it to
 `out/luckfox-kek-sdcard.img`. The image boots straight into kek running pdp11_os.
 It contains:

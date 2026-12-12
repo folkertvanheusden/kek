@@ -1,6 +1,8 @@
 Luckfox Pico
 ============
 
+![Luckfox Pico Plus](images/luckfox-pico-plus.png)
+
 Runs the Linux build of kek on a Luckfox Pico (Plus, Mini, Pro, Max: Rockchip RV1103/RV1106, Cortex-A7).
 The binary is cross-compiled fully static against musl, so it runs on both the stock Buildroot image (uClibc)
 and the Ubuntu image, with nothing to install on the board.
