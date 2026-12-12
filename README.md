@@ -197,8 +197,8 @@ Changes in this fork, on top of upstream commit 11aa556.
 
 * Performance: the result of the MMU translation and its checks is remembered per 8 kB page, for instruction
   fetches, data reads and data writes, until something changes the mapping. ESP32-S3 (240 MHz), benchmark /
-  benchmark -m: 92 % / 90 % of a real PDP-11/70, 105 % / 102 % with the new PlatformIO environment
-  esp32s3_devkit_n16r8_turbo (logging and tracing compiled out).
+  benchmark -m: 105 % / 102 % of a real PDP-11/70. The PlatformIO environment esp32s3_devkit_n16r8 now has logging
+  and tracing compiled out (TURBO); use esp32s3_devkit_n16r8_logging to have them (92 % / 90 %).
 * The debugger's `benchmark` command runs the same loop as `go` (cpu::run_until()), so it shows the real speed.
   ESP32-S3 (240 MHz), benchmark / benchmark -m: 44 % / 42 % of a real PDP-11/70 before the performance work,
   74 % / 62 % now.
