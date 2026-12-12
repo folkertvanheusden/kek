@@ -195,6 +195,9 @@ Changes in this fork, on top of upstream commit 11aa556.
 
 2026-12-12
 
+* The debugger's `benchmark` command runs the same loop as `go` (cpu::run_until()), so it shows the real speed.
+  ESP32-S3 (240 MHz), benchmark / benchmark -m: 44 % / 42 % of a real PDP-11/70 before the performance work,
+  74 % / 62 % now.
 * Luckfox SD card image: LUCKFOX/sdcard/mk-sdcard.sh builds a complete Pico Plus image from source (Luckfox SDK:
   u-boot, kernel with TUN/TAP, veth, bridge, VXLAN and perf added, Buildroot) in a podman/docker container; the board
   boots straight into kek running pdp11_os with the console on TCP 2323 and the DEUNA on VXLAN + eth0.

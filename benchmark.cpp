@@ -208,8 +208,7 @@ void benchmark(console *const cnsl, bus *const b, kek_event_t *const stop_event,
 
 		uint64_t start_ts2    = get_us();
 		*stop_event = EVENT_NONE;
-		while(load_relaxed_p(stop_event) == EVENT_NONE)
-			c->step();
+		c->run_until(stop_event);
 		uint64_t end_ts2      = get_us();
 
 		double   timing_comp2 = 10000000. / (end_ts2 - start_ts2);
@@ -229,7 +228,7 @@ void benchmark(console *const cnsl, bus *const b, kek_event_t *const stop_event,
 	}
 	else {
 		cnsl->put_string_lf("please wait ~10 seconds");
-		while(load_relaxed_p(stop_event) == EVENT_NONE)
-			c->step();
+		// the same loop as "go" and a direct run, so the result shows the real speed
+		c->run_until(stop_event);
 	}
 }
