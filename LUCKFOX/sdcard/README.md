@@ -16,9 +16,9 @@ It contains:
 - `/etc/init.d/S99kek`, which starts kek at boot. The console is on TCP port
   2323, and the DEUNA uses VXLAN to the DECnet peer and shares eth0 for IP.
 
-The SDK builds in an Ubuntu 22.04 container, so the host needs only podman or docker:
+The SDK builds in an Ubuntu 22.04 container, so the host needs only docker or podman:
 
-    sudo apt-get install podman        # or docker.io, then add yourself to group "docker"
+    sudo apt-get install docker.io     # then add yourself to group "docker"; or install podman
 
 ## Build
 
@@ -27,6 +27,9 @@ The SDK builds in an Ubuntu 22.04 container, so the host needs only podman or do
 
 - If there is no SDK at `SDK_DIR`, the script clones it first (about 5 GB).
   `SDK_DIR` defaults to `LUCKFOX/work/luckfox-pico`.
+- The SDK is pinned to one commit (`SDK_REV`). The script stops if an existing
+  checkout is at another commit.
+- The patches in `patches/` are then applied to the SDK.
 - The first build takes roughly an hour. Later builds are incremental.
 
 | Setting | Default | |
@@ -38,7 +41,8 @@ The SDK builds in an Ubuntu 22.04 container, so the host needs only podman or do
 | `KEK_BIN` | built by the script | use an existing kek binary |
 | `KERNEL_FRAGMENT` | | extra kernel config fragment, added after `kernel.config` |
 | `SDK_DIR` | `LUCKFOX/work/luckfox-pico` | Luckfox SDK checkout |
-| `ENGINE` | podman, else docker | container engine |
+| `SDK_REV` | pinned in the script | SDK commit (full id); empty = newest, or an existing checkout as it is |
+| `ENGINE` | docker, else podman | container engine |
 | `OUT` | `sdcard/out` | where the image is written |
 
 Other commands:
@@ -62,9 +66,28 @@ To change the kernel permanently, add `CONFIG_...` lines to `kernel.config`.
 To change what kek runs, edit `/userdata/kek/kek.conf` (`KEK_ARGS`, `KEK_ENABLE`) and
 `/userdata/kek/net.cmds`, then run `/etc/init.d/S99kek restart`.
 
+## Patches to the SDK
+
+To change the SDK's own files (device tree, drivers, u-boot), put a patch in `patches/`.
+Every `patches/*.patch` is applied in name order, so number them: `0001-...patch`,
+`0002-...patch`. Nothing is ever committed or pushed in the SDK.
+
+To make one, edit the files in the SDK, then from this directory:
+
+    SDK=../work/luckfox-pico                  # or your SDK_DIR
+    git -C $SDK diff -- path/to/file > patches/0001-what-it-does.patch
+    git -C $SDK apply -R "$PWD/patches/0001-what-it-does.patch"   # the script puts it back
+
+If an earlier patch changes the same file, `git diff` shows that change too. Take it
+out of the new patch.
+
+The script keeps copies of the applied patches in `.kek-patches/` in the SDK. Running
+it again applies nothing twice, and a patch you change or delete here is first taken
+out of the SDK.
+
 ## How it hooks into the SDK
 
-The script changes the SDK only by adding files. It doesn't edit any of the SDK's own files.
+Apart from `patches/`, the script only adds files to the SDK.
 
 - `project/cfg/BoardConfig_IPC/BoardConfig-SD_CARD-Buildroot-RV1103_Luckfox_Pico_Plus-KEK.mk`
   is a copy of the stock Pico Plus SD/Buildroot config plus:

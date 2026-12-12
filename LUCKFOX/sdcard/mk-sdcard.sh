@@ -3,7 +3,7 @@
 # boots straight into kek running pdp11_os.
 #
 # The Luckfox SDK (u-boot, kernel, Buildroot root FS) is built in an Ubuntu
-# 22.04 container (podman or docker), so the host needs nothing but one of those.
+# 22.04 container (docker or podman), so the host needs nothing but one of those.
 #
 #   PDP11OS_IMG=/path/rlroot.img ./mk-sdcard.sh          build out/luckfox-kek-sdcard.img
 #   ./mk-sdcard.sh kernelconfig                          kernel menuconfig in the container
@@ -20,7 +20,8 @@
 #   KERNEL_FRAGMENT  extra kernel config fragment, added after sdcard/kernel.config
 #   SDK_DIR       Luckfox SDK checkout (default LUCKFOX/work/luckfox-pico, cloned if missing)
 #   SDK_URL       default https://github.com/LuckfoxTECH/luckfox-pico.git
-#   ENGINE        podman or docker (default: whichever is installed, podman first)
+#   SDK_REV       SDK commit to build, full id (default: the pinned one below); empty: newest, unchecked
+#   ENGINE        docker or podman (default: whichever is installed, docker first)
 #   OUT           output directory (default LUCKFOX/sdcard/out)
 set -euo pipefail
 
@@ -30,6 +31,8 @@ CMD=${1:-build}
 
 SDK_DIR=${SDK_DIR:-$LUCKFOX/work/luckfox-pico}
 SDK_URL=${SDK_URL:-https://github.com/LuckfoxTECH/luckfox-pico.git}
+# The SDK commit that patches/ is made against. Change it on purpose, then check the patches.
+SDK_REV=${SDK_REV-824b817f889c2cbff1d48fcdb18ab494a68f69d1}
 OUT=${OUT:-$HERE/out}
 VXLAN_HOST=${VXLAN_HOST-192.168.10.151}
 VXLAN_PORT=${VXLAN_PORT:-4789}
@@ -45,9 +48,9 @@ step() { echo; echo "=== $* ==="; }
 
 # --- container engine ------------------------------------------------------
 if [ -z "${ENGINE:-}" ]; then
-	if command -v podman >/dev/null; then ENGINE=podman
-	elif command -v docker >/dev/null; then ENGINE=docker
-	else die "install podman (sudo apt-get install podman) or docker"; fi
+	if command -v docker >/dev/null; then ENGINE=docker
+	elif command -v podman >/dev/null; then ENGINE=podman
+	else die "install docker (sudo apt-get install docker.io) or podman"; fi
 fi
 if [ "$ENGINE" = podman ]; then
 	USER_ARGS=(--userns=keep-id)
@@ -72,8 +75,64 @@ build_container() {
 get_sdk() {
 	if [ ! -x "$SDK_DIR/build.sh" ]; then
 		step "Cloning the Luckfox SDK into $SDK_DIR (about 5 GB)"
-		git clone --depth 1 "$SDK_URL" "$SDK_DIR"
+		if [ -n "$SDK_REV" ]; then
+			# git clone can't take a commit id, so fetch just that commit
+			git init -q "$SDK_DIR"
+			git -C "$SDK_DIR" config remote.origin.url "$SDK_URL"
+			git -C "$SDK_DIR" fetch --depth 1 origin "$SDK_REV"
+			git -C "$SDK_DIR" checkout -q --detach FETCH_HEAD
+		else
+			git clone --depth 1 "$SDK_URL" "$SDK_DIR"
+		fi
 	fi
+	# without its own .git, git would act on the repository around it
+	[ -e "$SDK_DIR/.git" ] || die "$SDK_DIR is not a git checkout"
+	local head
+	head=$(git -C "$SDK_DIR" rev-parse HEAD)
+	if [ -n "$SDK_REV" ] && [ "$head" != "$SDK_REV" ]; then
+		die "the SDK in $SDK_DIR is at $head, not at the pinned $SDK_REV.
+Use a new SDK_DIR to download the pinned one, or set SDK_REV= to build this one as it is."
+	fi
+}
+
+# --- patches to the SDK's own files -----------------------------------------
+# Copies of the applied patches are kept in the SDK, so that a patch that was
+# changed or removed here can be taken out again before the new set goes in.
+patch_sdk() {
+	local applied=$SDK_DIR/.kek-patches p i
+	local new=() old=()
+	shopt -s nullglob
+	new=("$HERE"/patches/*.patch)
+	old=("$applied"/*.patch)
+	shopt -u nullglob
+
+	# leave the common leading patches alone: no needless rebuilds
+	local keep=0
+	while [ $keep -lt ${#new[@]} ] && [ $keep -lt ${#old[@]} ] &&
+		[ "$(basename "${new[keep]}")" = "$(basename "${old[keep]}")" ] &&
+		cmp -s "${new[keep]}" "${old[keep]}"; do
+		keep=$((keep + 1))
+	done
+	if [ $keep -eq ${#new[@]} ] && [ $keep -eq ${#old[@]} ]; then
+		return
+	fi
+
+	step "Patching the SDK"
+	for ((i = ${#old[@]} - 1; i >= keep; i--)); do
+		p=${old[i]}
+		echo "removing $(basename "$p")"
+		git -C "$SDK_DIR" apply -R --whitespace=nowarn "$p" ||
+			die "can't remove $(basename "$p"): were the files it changes edited in $SDK_DIR?"
+		rm "$p"
+	done
+	mkdir -p "$applied"
+	for ((i = keep; i < ${#new[@]}; i++)); do
+		p=${new[i]}
+		echo "applying $(basename "$p")"
+		git -C "$SDK_DIR" apply --whitespace=nowarn "$p" ||
+			die "$(basename "$p") does not apply to the SDK in $SDK_DIR"
+		cp "$p" "$applied/"
+	done
 }
 
 # --- install kek, the disk image and the board config into the SDK ----------
@@ -137,6 +196,7 @@ install_kek() {
 case "$CMD" in
 build)
 	get_sdk
+	patch_sdk
 	install_kek
 	build_container
 	step "Building the SDK (first run: about an hour)"
@@ -169,7 +229,7 @@ clean)
 	in_container "./build.sh clean"
 	;;
 *)
-	sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,/^set /{/^#/s/^# \{0,1\}//p}' "$0"
 	exit 1
 	;;
 esac
