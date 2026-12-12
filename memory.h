@@ -26,6 +26,7 @@ public:
 	~memory();
 
 	uint32_t get_memory_size() const { return size; }
+	const uint8_t *get_pointer() const { return m; }
 
 	void reset(const bool hard);
 

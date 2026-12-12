@@ -92,13 +92,13 @@ uint16_t mmu::read_par(const uint32_t a, const int run_mode)
 	return pages[page_index].par_preshifted >> 6;
 }
 
-void mmu::setMMR0_as_is(uint16_t value)
+HOTCODE void mmu::setMMR0_as_is(uint16_t value)
 {
 	MMR0 = value;
 	update_io_base();
 }
 
-void mmu::setMMR0(uint16_t value)
+HOTCODE void mmu::setMMR0(uint16_t value)
 {
 	value &= ~(3 << 10);  // bit 10 & 11 always read as 0
 
@@ -124,7 +124,7 @@ void mmu::setMMR2(const uint16_t value)
 	MMR2 = value;
 }
 
-void mmu::setMMR3(const uint16_t value) 
+HOTCODE void mmu::setMMR3(const uint16_t value) 
 {
 	// the 11/70 has no bit 3 (CSM enable): software tests it to detect CSM
 	MMR3 = value & 067;
@@ -152,6 +152,8 @@ void mmu::write_pdr(const uint32_t a, const int run_mode, const uint16_t value, 
 		pages[page_index].pdr = value;
 	}
 
+	clear_page_map(run_mode, page);
+
 	pages[page_index].pdr &= ~(32768 + 128 /*A*/ + 64 /*W*/ + 32 + 16);  // set bit 4, 5 & 15 to 0 as they are unused and A/W are set to 0 by writes
 
 	DOLOG(log_ss::LS_MMU, "mmu WRITE-I/O PDR run-mode %d: %c for %d: %o [%d]", run_mode, d == d_space ? 'D' : 'I', page, value, word_mode);
@@ -172,12 +174,14 @@ void mmu::write_par(const uint32_t a, const int run_mode, const uint16_t value, 
 		pages[page_index].par_preshifted = value << 6;
 	}
 
+	clear_page_map(run_mode, page);
+
 	pages[page_index].pdr &= ~(128 /*A*/ + 64 /*W*/);  // reset PDR A/W when PAR is written to
 
 	DOLOG(log_ss::LS_MMU, "mmu WRITE-I/O PAR run-mode %d: %c for %d: %o (%07o)", run_mode, d == d_space ? 'D' : 'I', page, word_mode == wm_byte ? value & 0xff : value, pages[page_index].par_preshifted);
 }
 
-uint16_t mmu::read_word(const uint16_t a)
+HOTCODE uint16_t mmu::read_word(const uint16_t a)
 {
 	uint16_t v = 0;
 
@@ -207,7 +211,7 @@ uint8_t mmu::read_byte(const uint16_t addr)
 	return v;
 }
 
-void mmu::write_word(const uint16_t a, const uint16_t value)
+HOTCODE void mmu::write_word(const uint16_t a, const uint16_t value)
 {
 	// supervisor
 	if (a >= ADDR_PDR_SV_START && a < ADDR_PDR_SV_END)
@@ -424,6 +428,55 @@ HOTCODE std::pair<uint32_t, int> mmu::calculate_physical_address_mapped(const in
 	verify_page_length(a, page_index);
 
 	return { m_offset, page_index };
+}
+
+// Called after a successful access to 'a' (so it is allowed and the accessed/written-to bits of the
+// page are set): remember which part of that page can be accessed this way without any checks.
+HOTCODE void mmu::fill_page_map(const int run_mode, const uint16_t a, const d_i_space_t space, const bool is_write)
+{
+	const int      apf        = a >> 13;
+	const ppi_t    page_index = is_enabled() ? calc_par_pdr_index(run_mode, space == d_space && get_use_data_space(run_mode) ? d_space : i_space, apf) : apf;
+	const uint16_t pdr        = pages[page_index].pdr;
+	const uint32_t page       = apf << 13;
+	uint32_t       phys       = page;
+	uint32_t       first      = 0;     // offsets in the page
+	uint32_t       end        = 8192;
+
+	// The access itself may have changed the translation (a write to an MMU register): then these
+	// bits are not set. They are cleared together with the entry, see clear_page_map().
+	const uint16_t bits = is_write ? (1 << 7) | (1 << 6) : 1 << 7;
+	if ((pdr & bits) != bits)
+		return;
+
+	if (is_enabled()) {
+		const unsigned allowed = is_write ? 1 << 6 : (1 << 2) | (1 << 5) | (1 << 6);  // as verify_page_access()
+		if (((allowed >> (pdr & 7)) & 1) == 0)
+			return;
+
+		phys = get_physical_memory_offset(page_index);
+		if ((getMMR3() & 16) == 0) {
+			phys &= 0x3ffff;
+			if (phys + 8192 > 0x40000)  // wraps around in this page
+				return;
+		}
+
+		if (get_pdr_direction(page_index))
+			first = get_pdr_len(page_index) * 64;
+		else
+			end   = (get_pdr_len(page_index) + 1) * 64;
+	}
+	else if (is_write && (MMR0 & (1 << 8 /* maintenance check */))) {  // relocated, see calculate_physical_address()
+		return;
+	}
+
+	if (phys + end > ram_limit)
+		return;
+
+	page_maps_t & maps  = page_maps[run_mode];
+	page_map_t  & entry = (is_write ? maps.write : maps.read)[page_map_index(space, a)];
+	entry.base = reinterpret_cast<uintptr_t>(m->get_pointer()) + phys - page;
+	entry.lo   = page + first;
+	entry.size = end - first;
 }
 
 #if IS_POSIX

@@ -138,7 +138,7 @@ void kw11_l::reset(const bool hard)
 	pending_ticks = 0;
 }
 
-void kw11_l::do_interrupt()
+HOTCODE void kw11_l::do_interrupt()
 {
 	enabled_ticks++;
 	set_lf_crs_b7();
@@ -235,7 +235,7 @@ void kw11_l::operator()()
 }
 #endif
 
-uint8_t kw11_l::read_byte(const uint16_t addr)
+HOTCODE uint8_t kw11_l::read_byte(const uint16_t addr)
 {
 	uint16_t v = read_word(addr & ~1);
 	if (addr & 1)
@@ -243,7 +243,7 @@ uint8_t kw11_l::read_byte(const uint16_t addr)
 	return v;
 }
 
-uint16_t kw11_l::read_word(const uint16_t a)
+HOTCODE uint16_t kw11_l::read_word(const uint16_t a)
 {
 	if (a != ADDR_LFC) {
 		DOLOG(log_ss::LS_GENERIC, "KW11-L read_word not for us (%06o)", a);
@@ -269,7 +269,7 @@ void kw11_l::set_interrupt_frequency(const int Hz)
 #endif
 }
 
-void kw11_l::write_byte(const uint16_t addr, const uint8_t value)
+HOTCODE void kw11_l::write_byte(const uint16_t addr, const uint8_t value)
 {
 	if (addr != ADDR_LFC) {
 		DOLOG(log_ss::LS_GENERIC, "KW11-L write_byte not for us (%06o to %06o)", value, addr);
@@ -292,7 +292,7 @@ void kw11_l::write_byte(const uint16_t addr, const uint8_t value)
 	write_word(addr, vtemp);
 }
 
-void kw11_l::write_word(const uint16_t a, const uint16_t value)
+HOTCODE void kw11_l::write_word(const uint16_t a, const uint16_t value)
 {
 	if (a != ADDR_LFC) {
 		DOLOG(log_ss::LS_GENERIC, "KW11-L write_word not for us (%06o to %06o)", value, a);

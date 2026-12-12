@@ -41,6 +41,22 @@ typedef struct {
 	uint16_t       value;
 } gam_rc_t;
 
+// Accesses to a page that was already translated and checked: virtual addresses lo...lo+size-1
+// are plain RAM at base + address and may be read (or written). size 0: not (yet) known.
+typedef struct {
+	uintptr_t base;
+	uint16_t  lo;
+	uint16_t  size;
+} page_map_t;
+
+// per run mode, page_map_index(): one for reads (incl. instruction fetches), one for writes
+typedef struct {
+	page_map_t read [16];
+	page_map_t write[16];
+} page_maps_t;
+
+constexpr int page_map_index(const d_i_space_t space, const uint16_t a) { return (a >> 13) + (space == d_space ? 8 : 0); }
+
 class cpu
 {
 private:
@@ -52,7 +68,10 @@ private:
 	// testing PSW bit 11 (register set) and bits 14-15 (which SP) on every access. update_reg_ptrs()
 	// must follow every change of those PSW bits.
 	uint16_t *reg_ptr[8]        {       };
+	const page_maps_t *all_page_maps { nullptr };  // mmu::page_maps
+	const page_maps_t *page_maps     { nullptr };  // of the current run mode, also set by update_reg_ptrs()
 	void update_reg_ptrs() {
+		page_maps = &all_page_maps[getPSW_runmode()];
 		const int set = get_register_set();
 		for(int i=0; i<6; i++)
 			reg_ptr[i] = &regs0_5[set][i];
@@ -66,7 +85,9 @@ private:
 	bool     wait_stuck         { false };
 	uint64_t trap_counter       { 0     };
 	std::unordered_map<uint16_t, uint32_t> trap_counts;
-	uint64_t instructions_executed { 0  };
+	// two halves: a 64-bit increment for every instruction is slow on a 32-bit CPU
+	uint32_t instructions_executed_low  { 0 };
+	uint32_t instructions_executed_high { 0 };
 	uint16_t last_trap_vector   { 0     };
 
 	// vector, 8 levels
@@ -153,9 +174,14 @@ public:
 	void     run_until(kek_event_t *const stop_event);
 	// The two halves of step(), shared by step() and run_until().
 	void     step_interrupts ();  // count the instruction, take a pending interrupt or trap
+	uint16_t read_mem_slow (const uint16_t a, const word_mode_t word_mode, const d_i_space_t space);
+	bool     write_mem_slow(const uint16_t a, const word_mode_t word_mode, const uint16_t value, const d_i_space_t space);
+	uint16_t read_mem (const uint16_t a, const word_mode_t word_mode, const d_i_space_t space);  // in the current run mode
+	bool     write_mem(const uint16_t a, const word_mode_t word_mode, const uint16_t value, const d_i_space_t space);  // as bus::write()
+	uint16_t fetch_word();        // read the word at the PC
 	bool     step_instruction();  // fetch, decode, execute; throws an int on a trap
 
-	uint64_t get_instructions_executed_count() const { return instructions_executed; }
+	uint64_t get_instructions_executed_count() const { return (uint64_t(instructions_executed_high) << 32) | instructions_executed_low; }
 	uint32_t calc_instruction_duration(const uint16_t pc) const;  // nanoseconds
 	uint64_t get_trap_counter() const { return trap_counter; }
 	auto     get_trap_counts() const { return trap_counts; }

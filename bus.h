@@ -65,7 +65,7 @@ typedef struct {
 	bool is_psw;
 } write_rc_t;
 
-class bus: public device
+class bus final: public device
 {
 private:
 	cpu     *c       { nullptr };

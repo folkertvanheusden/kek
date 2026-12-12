@@ -38,7 +38,7 @@ void tty::reset(const bool hard)
 		memset(registers, 0x00, sizeof registers);
 }
 
-uint8_t tty::read_byte(const uint16_t addr)
+HOTCODE uint8_t tty::read_byte(const uint16_t addr)
 {
 	uint16_t v = read_word(addr & ~1);
 	if (addr & 1)
@@ -54,7 +54,7 @@ void tty::notify_rx()
 		b->getCpu()->queue_interrupt(4, 060);
 }
 
-uint16_t tty::read_word(const uint16_t addr)
+HOTCODE uint16_t tty::read_word(const uint16_t addr)
 {
 	const int reg    = (addr - PDP11TTY_BASE) / 2;
 	uint16_t  vtemp  = registers[reg];
@@ -90,7 +90,7 @@ uint16_t tty::read_word(const uint16_t addr)
 	return vtemp;
 }
 
-void tty::write_byte(const uint16_t addr, const uint8_t v)
+HOTCODE void tty::write_byte(const uint16_t addr, const uint8_t v)
 {
 	uint16_t vtemp = registers[(addr - PDP11TTY_BASE) / 2];
 	
@@ -106,7 +106,7 @@ void tty::write_byte(const uint16_t addr, const uint8_t v)
 	write_word(addr, vtemp);
 }
 
-void tty::write_word(const uint16_t addr, uint16_t v)
+HOTCODE void tty::write_word(const uint16_t addr, uint16_t v)
 {
 	const int reg = (addr - PDP11TTY_BASE) / 2;
 

@@ -23,6 +23,8 @@ constexpr const uint16_t word_mode_mask[2] { 0xffff, 0xff };
 
 cpu::cpu(bus *const b, kek_event_t *const event) : b(b), mmu_(b->getMMU()), event(event)
 {
+	all_page_maps = mmu_->get_page_maps();
+
 	reset();
 
 #if defined(FREERTOS)
@@ -82,7 +84,8 @@ void cpu::reset()
 	psw  = 0;  // 7 << 5;
 	update_reg_ptrs();
 	init_interrupt_queue();
-	instructions_executed = 0;
+	instructions_executed_low  = 0;
+	instructions_executed_high = 0;
 	processing_trap_depth = 0;
 	kw11l_counter         = 0;
 }
@@ -116,17 +119,6 @@ void cpu::set_registerLowByte(const int nr, const word_mode_t word_mode, const u
 	else {
 		set_register(nr, value);
 	}
-}
-
-bool cpu::put_result(const gam_rc_t & g, const uint16_t value)
-{
-	if (g.is_addr == false) {
-		set_registerLowByte(g.reg, g.word_mode, value);
-
-		return true;
-	}
-
-	return b->write(g.addr, g.word_mode, value, getPSW_runmode(), g.space) == false;
 }
 
 HOTCODE uint16_t cpu::add_register(const int nr, const uint16_t value)
@@ -231,12 +223,12 @@ void cpu::setPSW_spl(const int v)
 	psw |= v << 5;
 }
 
-int cpu::getPSW_spl() const
+HOTCODE int cpu::getPSW_spl() const
 {
 	return (psw >> 5) & 7;
 }
 
-void cpu::setPSW(const uint16_t v, const bool limited)
+HOTCODE void cpu::setPSW(const uint16_t v, const bool limited)
 {
 	if (limited) {
 		int cur_mode  = std::max( v >> 14,       psw >> 14);
@@ -271,7 +263,7 @@ bool cpu::check_pending_interrupts() const
 	return false;
 }
 
-void cpu::execute_any_pending_interrupt()
+HOTCODE void cpu::execute_any_pending_interrupt()
 {
 #if defined(FREERTOS)
 	xSemaphoreTake(qi_lock, portMAX_DELAY);
@@ -349,7 +341,7 @@ void cpu::execute_any_pending_interrupt()
 #endif
 }
 
-void cpu::queue_interrupt(const uint8_t level, const uint16_t vector)
+HOTCODE void cpu::queue_interrupt(const uint8_t level, const uint16_t vector)
 {
 #if defined(FREERTOS)
 	xSemaphoreTake(qi_lock, portMAX_DELAY);
@@ -400,6 +392,66 @@ HOTCODE void cpu::add_to_MMR1(const int reg, const int delta)
 	}
 }
 
+// Memory access in the current run mode. Nearly all of them go to a page that was used before: those
+// skip the translation and its checks, see mmu::fill_page_map().
+HOTCODE __attribute__((always_inline)) inline uint16_t cpu::read_mem(const uint16_t a, const word_mode_t word_mode, const d_i_space_t space)
+{
+#if __BYTE_ORDER == __LITTLE_ENDIAN
+	const page_map_t & p = page_maps->read[page_map_index(space, a)];
+	if (uint16_t(a - p.lo) < p.size && (word_mode == wm_byte || (a & 1) == 0)) [[likely]] {
+		const uint16_t v = word_mode == wm_byte ? *reinterpret_cast<const uint8_t *>(p.base + a) : *reinterpret_cast<const uint16_t *>(p.base + a);
+		DOLOG(log_ss::LS_BUS, "READ from %06o %c %c: %06o (%d)", a, space == d_space ? 'D' : 'I', word_mode == wm_byte ? 'B' : 'W', v, getPSW_runmode());
+		return v;
+	}
+#endif
+	return read_mem_slow(a, word_mode, space);
+}
+
+HOTCODE __attribute__((noinline)) uint16_t cpu::read_mem_slow(const uint16_t a, const word_mode_t word_mode, const d_i_space_t space)
+{
+	const int      run_mode = getPSW_runmode();
+	const uint16_t v        = b->read(a, word_mode, run_mode, space);
+	mmu_->fill_page_map(run_mode, a, space, false);
+	return v;
+}
+
+HOTCODE __attribute__((always_inline)) inline bool cpu::write_mem(const uint16_t a, const word_mode_t word_mode, const uint16_t value, const d_i_space_t space)
+{
+#if __BYTE_ORDER == __LITTLE_ENDIAN
+	const page_map_t & p = page_maps->write[page_map_index(space, a)];
+	if (uint16_t(a - p.lo) < p.size && (word_mode == wm_byte || (a & 1) == 0)) [[likely]] {
+		DOLOG(log_ss::LS_BUS, "WRITE to %06o %c %c: %06o", a, space == d_space ? 'D' : 'I', word_mode == wm_byte ? 'B' : 'W', value);
+		if (word_mode == wm_byte)
+			*reinterpret_cast<uint8_t *>(p.base + a)  = value;
+		else
+			*reinterpret_cast<uint16_t *>(p.base + a) = value;
+		return false;
+	}
+#endif
+	return write_mem_slow(a, word_mode, value, space);
+}
+
+HOTCODE __attribute__((noinline)) bool cpu::write_mem_slow(const uint16_t a, const word_mode_t word_mode, const uint16_t value, const d_i_space_t space)
+{
+	const int  run_mode = getPSW_runmode();
+	const bool is_io    = b->write(a, word_mode, value, run_mode, space);
+	// an I/O write can have changed anything, including the translation
+	if (!is_io && run_mode == getPSW_runmode())
+		mmu_->fill_page_map(run_mode, a, space, true);
+	return is_io;
+}
+
+HOTCODE bool cpu::put_result(const gam_rc_t & g, const uint16_t value)
+{
+	if (g.is_addr == false) {
+		set_registerLowByte(g.reg, g.word_mode, value);
+
+		return true;
+	}
+
+	return write_mem(g.addr, g.word_mode, value, g.space) == false;
+}
+
 // GAM = general addressing modes
 //
 // getGAM()/putGAM() run for nearly every operand of every instruction. Register mode (mode 0,
@@ -432,7 +484,6 @@ HOTCODE gam_rc_t cpu::getGAM_memory(const uint8_t mode, const uint8_t reg, const
 	}
 
 	d_i_space_t read_space = d_space;
-	int         run_mode   = getPSW_runmode();
 
         uint16_t temp      = 0;
 	uint16_t next_word = 0;
@@ -451,7 +502,7 @@ HOTCODE gam_rc_t cpu::getGAM_memory(const uint8_t mode, const uint8_t reg, const
 			read_space = isR7_space;
 			break;
 		case 3:  // @(Rn)+  /  @#a
-			g.addr  = b->read(get_register(reg), wm_word, run_mode, isR7_space);
+			g.addr  = read_mem(get_register(reg), wm_word, isR7_space);
 			add_to_MMR1(reg, 2);
 			g.space = d_space;
 			// might be wrong: the adds should happen when the read is really performed(?), because of traps
@@ -468,25 +519,25 @@ HOTCODE gam_rc_t cpu::getGAM_memory(const uint8_t mode, const uint8_t reg, const
 		case 5:  // @-(Rn)
 			temp    = add_register(reg, -2);
 			add_to_MMR1(reg, -2);
-			g.addr  = b->read(temp, wm_word, run_mode, isR7_space);
+			g.addr  = read_mem(temp, wm_word, isR7_space);
 			g.space = d_space;
 			break;
 		case 6:  // x(Rn)  /  a
-			next_word = b->read(getPC(), wm_word, run_mode, i_space);
+			next_word = read_mem(getPC(), wm_word, i_space);
 			add_register(7, + 2);
 			g.addr  = get_register(reg) + next_word;
 			g.space = d_space;
 			break;
 		case 7:  // @x(Rn)  /  @a
-			next_word = b->read(getPC(), wm_word, run_mode, i_space);
+			next_word = read_mem(getPC(), wm_word, i_space);
 			add_register(7, + 2);
-			g.addr  = b->read(get_register(reg) + next_word, wm_word, run_mode, d_space);
+			g.addr  = read_mem(get_register(reg) + next_word, wm_word, d_space);
 			g.space = d_space;
 			break;
 	}
 
 	if (read_value)
-		g.value = b->read(g.addr, word_mode, run_mode, read_space);
+		g.value = read_mem(g.addr, word_mode, read_space);
 
 	assert(g.value < 256 || word_mode == wm_word);
 
@@ -508,7 +559,7 @@ HOTCODE __attribute__((always_inline)) inline bool cpu::putGAM(const gam_rc_t & 
 
 HOTCODE bool cpu::putGAM_memory(const gam_rc_t & g, const uint16_t value)
 {
-	auto rc = b->write(g.addr, g.word_mode, value, getPSW_runmode(), g.space);
+	auto rc = write_mem(g.addr, g.word_mode, value, g.space);
 	return rc == false;
 }
 
@@ -678,7 +729,7 @@ HOTCODE bool cpu::double_operand_instructions(const uint16_t instr)
 	return false;
 }
 
-uint32_t cpu::shifter(uint32_t value, int shift, bool is32b)
+HOTCODE uint32_t cpu::shifter(uint32_t value, int shift, bool is32b)
 {
 	uint64_t sign_extend = is32b ? B64_MSWSET : (B64_MSWSET | B32_MSWSET);
 	uint32_t sign_mask   = is32b ? B32_MSBSET : B16_MSBSET;
@@ -953,7 +1004,7 @@ HOTCODE bool cpu::single_operand_instructions(const uint16_t instr)
 						  auto    a         = getGAM(dst_mode, dst_reg, word_mode);
 						  int32_t vl        = (a.value + 1) & word_mode_mask[word_mode];
 
-						  bool    set_flags = b->write(a.addr, a.word_mode, vl, getPSW_runmode(), a.space) == false;
+						  bool    set_flags = write_mem(a.addr, a.word_mode, vl, a.space) == false;
 
 						  if (set_flags) {
 							  setPSW_n(SIGN(vl, word_mode));
@@ -983,7 +1034,7 @@ HOTCODE bool cpu::single_operand_instructions(const uint16_t instr)
 						  auto     a         = getGAM(dst_mode, dst_reg, word_mode);
 						  int32_t  vl        = (a.value - 1) & word_mode_mask[word_mode];
 
-						  bool     set_flags = b->write(a.addr, a.word_mode, vl, getPSW_runmode(), a.space) == false;
+						  bool     set_flags = write_mem(a.addr, a.word_mode, vl, a.space) == false;
 
 						  if (set_flags) {
 							  setPSW_n(SIGN(vl, word_mode));
@@ -1014,7 +1065,7 @@ HOTCODE bool cpu::single_operand_instructions(const uint16_t instr)
 						  auto     a = getGAM(dst_mode, dst_reg, word_mode);
 						  uint16_t v = -a.value;
 
-						  bool set_flags = b->write(a.addr, a.word_mode, v, getPSW_runmode(), a.space) == false;
+						  bool set_flags = write_mem(a.addr, a.word_mode, v, a.space) == false;
 
 						  if (set_flags) {
 							  setPSW_n(SIGN(v, word_mode));
@@ -1050,7 +1101,7 @@ HOTCODE bool cpu::single_operand_instructions(const uint16_t instr)
 						  bool           org_c = getPSW_c();
 						  uint16_t       v     = (vo + org_c) & (word_mode == wm_byte ? 0x00ff : 0xffff);
 
-						  bool set_flags = b->write(a.addr, a.word_mode, v, getPSW_runmode(), a.space) == false;
+						  bool set_flags = write_mem(a.addr, a.word_mode, v, a.space) == false;
 
 						  if (set_flags) {
 							  setPSW_n(SIGN(v, word_mode));
@@ -1086,7 +1137,7 @@ HOTCODE bool cpu::single_operand_instructions(const uint16_t instr)
 						  bool           org_c = getPSW_c();
 						  uint16_t       v     = (vo - org_c) & word_mode_mask[word_mode];
 
-						  bool set_flags = b->write(a.addr, a.word_mode, v, getPSW_runmode(), a.space) == false;
+						  bool set_flags = write_mem(a.addr, a.word_mode, v, a.space) == false;
 
 						  if (set_flags) {
 							  setPSW_n(SIGN(v, word_mode));
@@ -1137,7 +1188,7 @@ HOTCODE bool cpu::single_operand_instructions(const uint16_t instr)
 						  else
 							  temp = (t >> 1) | (getPSW_c() << 15);
 
-						  bool set_flags = b->write(a.addr, a.word_mode, temp, getPSW_runmode(), a.space) == false;
+						  bool set_flags = write_mem(a.addr, a.word_mode, temp, a.space) == false;
 
 						  if (set_flags) {
 							  setPSW_c(new_carry);
@@ -1186,7 +1237,7 @@ HOTCODE bool cpu::single_operand_instructions(const uint16_t instr)
 							  temp = (t << 1) | getPSW_c();
 						  }
 
-						  bool set_flags = b->write(a.addr, a.word_mode, temp, getPSW_runmode(), a.space) == false;
+						  bool set_flags = write_mem(a.addr, a.word_mode, temp, a.space) == false;
 
 						  if (set_flags) {
 							  setPSW_c(new_carry);
@@ -1231,7 +1282,7 @@ HOTCODE bool cpu::single_operand_instructions(const uint16_t instr)
 							  v >>= 1;
 						  v |= hb;
 
-						  bool set_flags = b->write(a.addr, a.word_mode, v, getPSW_runmode(), a.space) == false;
+						  bool set_flags = write_mem(a.addr, a.word_mode, v, a.space) == false;
 
 						  if (set_flags) {
 							  setPSW_n(SIGN(v, word_mode));
@@ -1262,7 +1313,7 @@ HOTCODE bool cpu::single_operand_instructions(const uint16_t instr)
 						 uint16_t vl  = a.value;
 						 uint16_t v   = (vl << 1) & word_mode_mask[word_mode];
 
-						 bool set_flags = b->write(a.addr, a.word_mode, v, getPSW_runmode(), a.space) == false;
+						 bool set_flags = write_mem(a.addr, a.word_mode, v, a.space) == false;
 
 						 if (set_flags) {
 							 setPSW_n(SIGN(v, word_mode));
@@ -1489,7 +1540,7 @@ HOTCODE bool cpu::condition_code_operations(const uint16_t instr)
 	return false;
 }
 
-void cpu::push_stack(const uint16_t v)
+HOTCODE void cpu::push_stack(const uint16_t v)
 {
 	if (getPSW_runmode() == 0) {
 		uint16_t use_limit = stack_limit_register == 0 ? 0400 : stack_limit_register;
@@ -1499,7 +1550,7 @@ void cpu::push_stack(const uint16_t v)
 			if (sp >= use_limit - 32) {  // yellow zone
 				uint16_t a = add_register(6, -2);
 				add_to_MMR1(6, -2);
-				b->write_word(a, v, d_space);
+				write_mem(a, wm_word, v, d_space);
 				delayed_trap = 04;
 				any_queued_interrupts = true;
 				mmu_->setCPUERRBit(14);
@@ -1516,13 +1567,13 @@ void cpu::push_stack(const uint16_t v)
 
 	uint16_t a = add_register(6, -2);
 	add_to_MMR1(6, -2);
-	b->write_word(a, v, d_space);
+	write_mem(a, wm_word, v, d_space);
 }
 
-uint16_t cpu::pop_stack()
+HOTCODE uint16_t cpu::pop_stack()
 {
 	uint16_t a    = get_register(6);
-	uint16_t temp = b->read_word(a, d_space);
+	uint16_t temp = read_mem(a, wm_word, d_space);
 
 	add_register(6, 2);
 
@@ -1686,7 +1737,7 @@ const char *vector_name(const uint16_t vector)
 	}
 }
 
-void cpu::trap(uint16_t vector, const int new_ipl)
+HOTCODE void cpu::trap(uint16_t vector, const int new_ipl)
 {
 	DOLOG(log_ss::LS_CPU, "*** CPU::TRAP %o, new-ipl: %d, run mode: %d, name: %s ***", vector, new_ipl, getPSW_runmode(), vector_name(vector));
 
@@ -2778,7 +2829,8 @@ static const std::array<uint16_t, 16> branch_table = [] {
 // get a copy without a call in between: run_until() is only faster if its loop body is flat.
 HOTCODE __attribute__((always_inline)) inline void cpu::step_interrupts()
 {
-	instructions_executed++;
+	if (++instructions_executed_low == 0) [[unlikely]]
+		instructions_executed_high++;
 
 #if defined(TEENSY4_1)
 	if (any_queued_interrupts) {
@@ -2803,7 +2855,7 @@ HOTCODE __attribute__((always_inline)) inline void cpu::step_interrupts()
 HOTCODE __attribute__((always_inline)) inline bool cpu::step_instruction()
 {
 	mmu_->MMRStartInstruction(pc);
-	uint16_t instr = b->read_word(pc);
+	uint16_t instr = read_mem(pc, wm_word, i_space);
 	add_register(7, 2);
 
 	if ((instr & 0170000) == 0170000) {
@@ -2909,7 +2961,7 @@ JsonDocument cpu::serialize()
         j["fpsr"]                  = fpsr;
         j["stack_limit_register"]  = stack_limit_register;
         j["processing_trap_depth"] = processing_trap_depth;
-        j["instructions_executed"] = instructions_executed;
+        j["instructions_executed"] = get_instructions_executed_count();
 
 	if (delayed_trap.has_value())
 		j["delayed_trap"] = delayed_trap.value();
@@ -2948,7 +3000,9 @@ cpu *cpu::deserialize(const JsonVariantConst j, bus *const b, kek_event_t *const
         c->update_reg_ptrs();
         c->stack_limit_register  = j["stack_limit_register"];
         c->processing_trap_depth = j["processing_trap_depth"];
-        c->instructions_executed = j["instructions_executed"];
+	const uint64_t n_instructions = j["instructions_executed"];
+	c->instructions_executed_low  = uint32_t(n_instructions);
+	c->instructions_executed_high = n_instructions >> 32;
 
 	if (j.containsKey("delayed_trap"))
 		c->delayed_trap  = j["delayed_trap"];

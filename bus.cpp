@@ -287,7 +287,7 @@ void bus::del_DZ11()
 	dz11_ = nullptr;
 }
 
-uint16_t bus::read_IO(const uint16_t a, const word_mode_t word_mode, const int, const d_i_space_t, const int apf, const int)
+HOTCODE uint16_t bus::read_IO(const uint16_t a, const word_mode_t word_mode, const int, const d_i_space_t, const int apf, const int)
 {
 	DOLOG(log_ss::LS_BUS, "READ-I/O %06o", a);
 
@@ -594,7 +594,7 @@ HOTCODE void bus::verify_pointer_bounds(const uint32_t m_offset, const int page_
 
 // The out-of-line part of bus::read() (bus.h): I/O page, address beyond RAM, odd word address.
 // m_offset/page_index come translated by the caller.
-uint16_t bus::read_slow(const uint16_t addr_in, const word_mode_t word_mode, const int run_mode, const d_i_space_t space, const uint32_t m_offset, const int page_index)
+HOTCODE uint16_t bus::read_slow(const uint16_t addr_in, const word_mode_t word_mode, const int run_mode, const d_i_space_t space, const uint32_t m_offset, const int page_index)
 {
 	uint32_t io_base  = mmu_->get_io_base();
 	bool     is_io    = m_offset >= io_base;
@@ -627,7 +627,7 @@ uint16_t bus::read_slow(const uint16_t addr_in, const word_mode_t word_mode, con
 	return temp;
 }
 
-bool bus::write_IO(const uint16_t a, const word_mode_t word_mode, const int page, uint16_t value)
+HOTCODE bool bus::write_IO(const uint16_t a, const word_mode_t word_mode, const int page, uint16_t value)
 {
 	DOLOG(log_ss::LS_BUS, "WRITE-I/O %06o to %06o", value, a);
 
@@ -884,7 +884,7 @@ bool bus::write_IO(const uint16_t a, const word_mode_t word_mode, const int page
 }
 
 // The out-of-line part of bus::write() (bus.h): I/O page, address beyond RAM, odd word address.
-bool bus::write_slow(const uint16_t addr_in, const word_mode_t word_mode, const uint16_t value, const d_i_space_t space, const uint32_t m_offset, const int page_index)
+HOTCODE bool bus::write_slow(const uint16_t addr_in, const word_mode_t word_mode, const uint16_t value, const d_i_space_t space, const uint32_t m_offset, const int page_index)
 {
 	const uint8_t apf        = addr_in >> 13; // active page field
 	uint32_t      io_base    = mmu_->get_io_base();

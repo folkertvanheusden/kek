@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gen.h"
+#include <cstring>
 #if IS_POSIX
 #include <ArduinoJson.h>
 #endif
@@ -46,7 +47,7 @@ typedef struct {
 	uint16_t pdr;
 } page_t;
 
-class mmu : public device
+class mmu final : public device
 {
 private:
 	// 8 pages, D/I, 3 modes and 1 invalid mode
@@ -63,6 +64,9 @@ private:
 	uint32_t io_base { 0 };
 	uint32_t ram_limit { 0 };  // min(io_base, memory size): below it a physical address is plain RAM
 
+	// per run mode. Cleared by everything that changes the translation.
+	page_maps_t page_maps[4] { };
+
 	memory  *m      { nullptr };
 	cpu     *c      { nullptr };
 
@@ -74,6 +78,7 @@ private:
 	void update_io_base() {
 		io_base   = is_enabled() ? (getMMR3() & 16 ? 017760000 : 0760000) : 0160000;
 		ram_limit = m ? std::min(io_base, m->get_memory_size()) : 0;
+		memset(page_maps, 0x00, sizeof page_maps);
 	}
 
 	void verify_page_access(const ppi_t page_index, const bool is_write);
@@ -96,6 +101,20 @@ public:
 
 	void     dump_par_pdr(console *const cnsl, const int run_mode, const d_i_space_t d, const std::string & name, const int state, const std::optional<int> & selection) const;
 	void     show_state(console *const cnsl) const override;
+
+	const page_maps_t *get_page_maps() const { return page_maps; }
+	void     fill_page_map(const int run_mode, const uint16_t a, const d_i_space_t space, const bool is_write);
+	void     clear_page_map(const int run_mode, const int page) {
+		if (is_enabled()) {
+			// both: without separate D-space, the d_space entry is made from the I-space page
+			for(int i : { page, page + 8 })
+				page_maps[run_mode].read[i].size = page_maps[run_mode].write[i].size = 0;
+		}
+		else {  // every mode uses the kernel I-space pages
+			memset(page_maps, 0x00, sizeof page_maps);
+		}
+	}
+
 
 	bool     is_enabled() const { return MMR0 & 1; }
 	bool     is_locked()  const { return MMR0 & 0160000; }
