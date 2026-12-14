@@ -95,7 +95,7 @@ std::optional<int> console::wait_char(const int timeout_ms)
 {
 	auto c = input_buffer.pop(timeout_ms);
 	if (c.has_value() == false)
-		return { };
+		return std::nullopt;
 	return c.value();
 }
 

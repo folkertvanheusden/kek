@@ -50,7 +50,7 @@ std::optional<std::pair<pps_handle_t, int> > open_pps(const char *const filename
         int fd = open(filename, O_RDWR);
         if (fd == -1) {
 		DOLOG(log_ss::LS_COMM, "Cannot open %s: %s", filename, strerror(errno));
-                return { };
+                return std::nullopt;
         }
 
         pps_handle_t handle { };
@@ -61,7 +61,7 @@ std::optional<std::pair<pps_handle_t, int> > open_pps(const char *const filename
         if ((available_modes & PPS_CAPTUREASSERT) == 0) {
                 DOLOG(log_ss::LS_COMM, "Cannot CAPTUREASSERT from %s: %s", filename, strerror(errno));
                 close(fd);
-		return { };
+		return std::nullopt;
         }
 
         pps_params_t params { };

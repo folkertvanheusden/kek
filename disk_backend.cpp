@@ -34,7 +34,7 @@ std::optional<std::vector<uint8_t> > disk_backend::get_object_from_overlay(const
 	if (it != overlay.end())
 		return it->second;
 
-	return { };
+	return std::nullopt;
 }
 
 std::optional<std::vector<uint8_t> > disk_backend::get_from_overlay(const off_t offset, const size_t sector_size)
@@ -44,7 +44,7 @@ std::optional<std::vector<uint8_t> > disk_backend::get_from_overlay(const off_t 
 	if (use_overlay)
 		return get_object_from_overlay(offset / sector_size);
 
-	return { };
+	return std::nullopt;
 }
 
 bool disk_backend::store_mem_range_in_overlay(const off_t offset, const size_t n, const uint8_t *const from, const size_t sector_size)
@@ -142,7 +142,7 @@ std::optional<uint32_t> disk_backend::crc_over_data()
 	uint32_t crc = ~0;
 	for(uint64_t offset=0; offset<size; offset += sizeof buffer) {
 		if (!read(offset, 1, buffer, sizeof buffer))
-			return { };
+			return std::nullopt;
 
 		for(size_t i=0; i<sizeof buffer; i++)
 			crc = crc32(crc, buffer[i]);

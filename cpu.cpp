@@ -50,7 +50,7 @@ std::optional<std::pair<breakpoint &, const std::string> > cpu::check_breakpoint
 			return { { *bp.second, rc.value() } };
 	}
 
-	return { };
+	return std::nullopt;
 }
 
 int cpu::set_breakpoint(breakpoint *const bp)
@@ -1485,7 +1485,7 @@ HOTCODE std::optional<bool> cpu::conditional_branch_instructions_evaluate(const 
 			return getPSW_c();
 	}
 
-	return { };
+	return std::nullopt;
 }
 
 HOTCODE bool cpu::conditional_branch_instructions(const uint16_t instr)

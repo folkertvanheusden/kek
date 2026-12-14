@@ -21,7 +21,7 @@ std::optional<std::string> breakpoint_and::is_triggered() const
 	for(auto & t: triggers) {
 		auto rc = t->is_triggered();
 		if (rc.has_value() == false)
-			return { };
+			return std::nullopt;
 
 		out += (out.empty() ? "" : ", ") + rc.value();
 	}

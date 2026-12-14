@@ -281,18 +281,18 @@ std::optional<JsonDocument> deserialize_file(const std::string & filename)
 #if defined(ESP32)
         File data_file = LittleFS.open(filename.c_str(), "r");
         if (!data_file)
-		return { };
+		return std::nullopt;
 
 	JsonDocument j;
 	deserializeJson(j, data_file);
 	data_file.close();
 	return j;
 #elif defined(TEENSY4_1)
-	return { };
+	return std::nullopt;
 #else
 	FILE *fh = fopen(filename.c_str(), "r");
 	if (!fh)
-		return { };
+		return std::nullopt;
 
 	bool ok = true;
 	if (fseek(fh, 0, SEEK_END) != 0)
@@ -309,12 +309,12 @@ std::optional<JsonDocument> deserialize_file(const std::string & filename)
 	fclose(fh);
 
 	if (!ok)
-		return { };
+		return std::nullopt;
 
 	DeserializationError error = deserializeJson(j, reinterpret_cast<const char *>(j_in.data()));
 	if (error) {
 		printf("DeserializationError %s\n", error.c_str());
-		return { };
+		return std::nullopt;
 	}
 	return j;
 #endif
