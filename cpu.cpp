@@ -2858,11 +2858,6 @@ HOTCODE __attribute__((always_inline)) inline bool cpu::step_instruction()
 	uint16_t instr = read_mem(pc, wm_word, i_space);
 	add_register(7, 2);
 
-	if ((instr & 0170000) == 0170000) {
-		floating_point_instruction(instr);
-		return true;
-	}
-
 	if ((instr & 070000) == 010000) {  // MOV/MOVB: see instr_mov()
 		instr_mov(instr);
 		return true;
@@ -2936,9 +2931,6 @@ HOTCODE void cpu::run_until(kek_event_t *const stop_event)
 		catch(const int exception_nr) {
 			// as in step()
 			DOLOG(log_ss::LS_TRACE, "trap during execution of command (%d)", exception_nr);
-
-			if (fp.trap_pending)
-				any_queued_interrupts = true;
 		}
 	}
 }
@@ -2958,7 +2950,6 @@ JsonDocument cpu::serialize()
 
         j["pc"]                    = pc;
         j["psw"]                   = psw;
-        j["fpsr"]                  = fpsr;
         j["stack_limit_register"]  = stack_limit_register;
         j["processing_trap_depth"] = processing_trap_depth;
         j["instructions_executed"] = get_instructions_executed_count();
