@@ -27,7 +27,7 @@
 
 // https://www.rfc-editor.org/rfc/rfc7348
 
-constexpr const int max_pkt_size = 1512;
+constexpr const int max_pkt_size = 1536;  // frame + 8 byte VXLAN header
 
 eth_transport_vxlan::eth_transport_vxlan(const std::string & peer, const int port, const uint32_t id, eth_transport *const ip):
 	peer(peer),

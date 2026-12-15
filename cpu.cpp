@@ -50,7 +50,7 @@ std::optional<std::pair<breakpoint &, const std::string> > cpu::check_breakpoint
 			return { { *bp.second, rc.value() } };
 	}
 
-	return std::nullopt;
+	return { };
 }
 
 int cpu::set_breakpoint(breakpoint *const bp)
@@ -83,6 +83,7 @@ void cpu::reset()
 	pc   = 0;
 	psw  = 0;  // 7 << 5;
 	update_reg_ptrs();
+	fp   = fp11_state_t();
 	init_interrupt_queue();
 	instructions_executed_low  = 0;
 	instructions_executed_high = 0;
@@ -1485,7 +1486,7 @@ HOTCODE std::optional<bool> cpu::conditional_branch_instructions_evaluate(const 
 			return getPSW_c();
 	}
 
-	return std::nullopt;
+	return { };
 }
 
 HOTCODE bool cpu::conditional_branch_instructions(const uint16_t instr)
@@ -2846,7 +2847,14 @@ HOTCODE __attribute__((always_inline)) inline void cpu::step_interrupts()
 			delayed_trap.reset();
 		}
 
-		execute_any_pending_interrupt();
+		if (fp.trap_pending) {
+			fp.trap_pending       = false;
+			any_queued_interrupts = true;  // look for interrupts after the first instruction of the handler
+			trap(0244);
+		}
+		else {
+			execute_any_pending_interrupt();
+		}
 	}
 }
 
@@ -2857,6 +2865,11 @@ HOTCODE __attribute__((always_inline)) inline bool cpu::step_instruction()
 	mmu_->MMRStartInstruction(pc);
 	uint16_t instr = read_mem(pc, wm_word, i_space);
 	add_register(7, 2);
+
+	if ((instr & 0170000) == 0170000) {
+		floating_point_instruction(instr);
+		return true;
+	}
 
 	if ((instr & 070000) == 010000) {  // MOV/MOVB: see instr_mov()
 		instr_mov(instr);
@@ -2898,6 +2911,9 @@ HOTCODE bool cpu::step()
 	}
 	catch(const int exception_nr) {
 		DOLOG(log_ss::LS_TRACE, "trap during execution of command (%d)", exception_nr);
+
+		if (fp.trap_pending)
+			any_queued_interrupts = true;
 	}
 
 	return true;
@@ -2931,6 +2947,9 @@ HOTCODE void cpu::run_until(kek_event_t *const stop_event)
 		catch(const int exception_nr) {
 			// as in step()
 			DOLOG(log_ss::LS_TRACE, "trap during execution of command (%d)", exception_nr);
+
+			if (fp.trap_pending)
+				any_queued_interrupts = true;
 		}
 	}
 }
@@ -2950,6 +2969,11 @@ JsonDocument cpu::serialize()
 
         j["pc"]                    = pc;
         j["psw"]                   = psw;
+        j["fpsr"]                  = fp.fps;
+	j["fec"]                   = fp.fec;
+	j["fea"]                   = fp.fea;
+	for(int i=0; i<6; i++)
+		j[format("fp-ac-%d", i)] = fp.ac[i];
         j["stack_limit_register"]  = stack_limit_register;
         j["processing_trap_depth"] = processing_trap_depth;
         j["instructions_executed"] = get_instructions_executed_count();
@@ -2989,6 +3013,11 @@ cpu *cpu::deserialize(const JsonVariantConst j, bus *const b, kek_event_t *const
         c->pc                    = j["pc"];
         c->psw                   = j["psw"];
         c->update_reg_ptrs();
+        c->fp.fps                = j["fpsr"];
+	c->fp.fec                = j["fec"];
+	c->fp.fea                = j["fea"];
+	for(int i=0; i<6; i++)
+		c->fp.ac[i] = j[format("fp-ac-%d", i)].as<uint64_t>();
         c->stack_limit_register  = j["stack_limit_register"];
         c->processing_trap_depth = j["processing_trap_depth"];
 	const uint64_t n_instructions = j["instructions_executed"];

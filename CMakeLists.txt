@@ -62,6 +62,7 @@ set(APP_SOURCES
   console_ncurses.cpp
   console_posix.cpp
   cpu.cpp
+  fp11.cpp
   dc11.cpp
   ddp.cpp
   debugger.cpp
